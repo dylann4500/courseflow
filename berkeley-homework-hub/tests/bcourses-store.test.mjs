@@ -4,6 +4,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { createBcoursesService } from '../lib/bcourses-store.ts';
 import { BcoursesError, bcoursesAssignmentId } from '../lib/bcourses-feed.ts';
 import { buildGoogleDeadlineEvent, syncGoogleDeadlineEvents } from '../lib/google-calendar-events.ts';
+import { COURSE_CATALOG } from '../lib/course-catalog.ts';
+import { prefersBcourses } from '../lib/source-priority.ts';
 
 const pg = new PGlite();
 const url = 'https://bcourses.berkeley.edu/feeds/calendars/user_abcdefghijklmnopqrstuvwxyz123456.ics';
@@ -99,6 +101,15 @@ test('failed reads preserve assignments and expose an actionable status', async 
   failed = false; await service.sync('alice'); assert.equal((await service.status('alice')).lastError, null);
 });
 
+test('a newly published assignment with a reused title does not inherit completion', async () => {
+  await service.save('alice', ['42'], url);
+  await pg.query("UPDATE assignments SET status='complete' WHERE user_id='alice'");
+  feed.assignments.push({ ...feed.assignments[0], uid: 'event-assignment-new', dueAt: future(12) });
+  await service.sync('alice');
+  const newId = bcoursesAssignmentId('alice', '42', 'event-assignment-new');
+  assert.equal((await records('alice')).find(row => row.id === newId).status, 'open');
+});
+
 test('empty feed or missing course retains saved work and keeps selection manageable', async () => {
   await service.save('alice', ['42'], url);
   feed.assignments = []; feed.courses = [];
@@ -154,6 +165,58 @@ test('an injected persistence failure rolls back connection and assignment chang
   await assert.rejects(broken.save('alice', ['43']), /simulated/);
   assert.deepEqual(await records('alice'), before);
   assert.equal((await service.status('alice')).courses.find(c => c.key === '42').selected, true);
+});
+
+test('a Fall 2026 bCourses import replaces an unverified preset in place without duplicate assignments', async () => {
+  await service.save('alice', ['42'], url);
+  const preset = COURSE_CATALOG.find(course => course.sourceType === 'melcr1b_001_reference');
+  const courseId = (await pg.query("SELECT id FROM courses WHERE user_id='alice'")).rows[0].id;
+  await pg.query("UPDATE courses SET source_type=$1,source_url=$2,sync_status='reference' WHERE id=$3", [preset.sourceType, preset.sourceUrl, courseId]);
+  await pg.query("UPDATE assignments SET id='legacy-'||id,status='complete' WHERE user_id='alice'");
+  const result = await service.save('alice', ['42']);
+  assert.equal(result.replacedCourses, 1);
+  const courses = (await pg.query("SELECT * FROM courses WHERE user_id='alice'")).rows;
+  assert.equal(courses.length, 1); assert.equal(courses[0].id, courseId);
+  assert.equal(courses[0].source_type, 'bcourses');
+  const rows = await records('alice');
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.status === 'complete' && !row.id.startsWith('legacy-')));
+  await service.sync('alice'); assert.equal((await records('alice')).length, 2);
+});
+
+test('a verified external STEM course requires explicit confirmation before bCourses replaces it', async () => {
+  feed.courses[0].code = 'CS 61A'; feed.courses[0].name = 'CS 61A Fall 2026';
+  await service.save('alice', ['42'], url);
+  const preset = COURSE_CATALOG.find(course => course.sourceType === 'cs61a');
+  await pg.query("UPDATE courses SET source_type=$1,source_url=$2,sync_status='verified' WHERE user_id='alice'", [preset.sourceType, preset.sourceUrl]);
+  await assert.rejects(service.save('alice', ['42']), /Confirm the switch/);
+  assert.equal((await pg.query("SELECT source_type FROM courses WHERE user_id='alice'")).rows[0].source_type, 'cs61a');
+  assert.equal((await service.save('alice', ['42'], undefined, ['42'])).replacedCourses, 1);
+  assert.equal((await pg.query("SELECT source_type FROM courses WHERE user_id='alice'")).rows[0].source_type, 'bcourses');
+});
+
+test('automatic priority requires a matching semester and never replaces verified/custom sources', () => {
+  const reference = { sourceType: 'melcr1b_001_reference', syncStatus: 'reference' };
+  for (const label of ['MELC R1B Fall 2026', 'MELC R1B Fa26', 'MELC R1B 2026-Fall']) assert.equal(prefersBcourses(reference, label), true);
+  for (const label of ['MELC R1B Fall 2025', 'MELC R1B Spring 2026', 'MELC R1B']) assert.equal(prefersBcourses(reference, label), false);
+  assert.equal(prefersBcourses({ ...reference, syncStatus: 'verified' }, 'Fall 2026'), false);
+  assert.equal(prefersBcourses({ sourceType: 'cs61a', syncStatus: 'needs_attention' }, 'Fall 2026'), false);
+  assert.equal(prefersBcourses({ sourceType: 'custom', syncStatus: 'pending' }, 'Fall 2026'), false);
+});
+
+test('an older-semester feed cannot silently replace a reference preset', async () => {
+  await service.save('alice', ['42'], url);
+  await pg.query("UPDATE courses SET source_type='melcr1b_001_reference',sync_status='reference' WHERE user_id='alice'");
+  feed.courses[0].name = 'MELC R1B Fa25';
+  await assert.rejects(service.save('alice', ['42']), /Confirm the switch/);
+  assert.equal((await records('alice')).length, 2);
+});
+
+test('multiple sections of the same class cannot be saved or replace a preset twice', async () => {
+  feed.courses[1].code = feed.courses[0].code;
+  await assert.rejects(service.save('alice', ['42', '43'], url), /one section/);
+  assert.equal((await records('alice')).length, 0);
+  assert.equal((await service.status('alice')).connected, false);
 });
 
 test('a slow in-flight sync cannot resurrect a disconnected feed', async () => {

@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     await ensureSchema();
     if (body.action === 'preview') return response(await service().preview(user.userId, body.feedUrl));
     const result = body.action === 'save'
-      ? await service().save(user.userId, body.courseKeys!, body.feedUrl)
+      ? await service().save(user.userId, body.courseKeys!, body.feedUrl, body.replaceCourseKeys)
       : await service().sync(user.userId);
     return await afterChange(user.userId, result);
   } catch (error) { return failure(error); }

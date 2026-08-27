@@ -1,8 +1,9 @@
 # bCourses calendar-feed import
 
-This is the first of the two requested features. Unattended background sync and
-change-alert banners are intentionally left for the next task. The existing
-visit-time sync and manual Sync all classes now include the bCourses feed.
+Imports participate in daily background checks, throttled checks while the
+dashboard is open, and manual **Sync all classes**. Deadline changes and source
+problems produce persistent dashboard notices. See [background sync setup](BACKGROUND-SYNC.md)
+to enable the unattended daily job on Vercel.
 
 ## Student setup
 
@@ -13,9 +14,20 @@ visit-time sync and manual Sync all classes now include the bCourses feed.
 5. Check the full course labels and semesters, select courses, then save.
 
 Only courses with supported dated assignments in the feed can be discovered.
-New courses are opt-in; refresh available courses after a new enrollment. To
-switch an existing public/reference course to bCourses, remove its old source
-first. Courseflow prevents adding the same course code twice.
+New courses are opt-in; refresh available courses after a new enrollment.
+Matching unverified/pending/reference presets are preselected for replacement
+when the bCourses label explicitly identifies Fall 2026 and only one matching
+section appears. Review the labels, then save. The saved class keeps its ID,
+but bCourses becomes its sole assignment source, replacing old-source rows.
+Completion is transferred for exact case-insensitive title matches; differently
+named work starts open. A subsequent sync cannot restore the old public source.
+
+Verified external feeds (and catalog feeds known to be public, even during a
+temporary error) are kept by default. Use **Use bCourses instead** and confirm
+to replace one deliberately. Custom sources, unknown semesters and other terms
+also require explicit confirmation. Only one section per normalized course code
+can be selected. This is source replacement, not assignment-by-assignment merging:
+check that the personal feed includes the work you need before switching.
 
 Imports appear in the regular dashboard, search, class filters, and calendar
 exports. If Google Calendar is connected, saving/syncing/removing imports also

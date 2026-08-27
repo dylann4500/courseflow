@@ -4,6 +4,11 @@ const DEADLINE_TIME_ZONE = 'America/Los_Angeles';
 
 type CalendarAssignment = Pick<AssignmentRecord, 'id' | 'courseCode' | 'title' | 'kind' | 'dueAt' | 'dueDateOnly' | 'dueNote' | 'sourceUrl' | 'status'>;
 type CalendarWrite = (path: string, init: { method: 'POST' | 'PUT' | 'DELETE'; body?: string }) => Promise<unknown>;
+export type ExistingGoogleEvent = {
+  id: string; summary?: string; description?: string; transparency?: string;
+  start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string };
+  extendedProperties?: { private?: Record<string, string> };
+};
 
 export async function buildGoogleDeadlineEvent(assignment: CalendarAssignment) {
   const due = new Date(assignment.dueAt);
@@ -56,16 +61,25 @@ export async function buildGoogleDeadlineEvent(assignment: CalendarAssignment) {
 
 export async function syncGoogleDeadlineEvents(
   assignments: CalendarAssignment[],
-  existing: { id: string }[],
+  existing: ExistingGoogleEvent[],
   write: CalendarWrite,
 ) {
-  const existingIds = new Set(existing.map((event) => event.id));
+  const existingEvents = new Map(existing.map((event) => [event.id, event]));
   const desired = new Set<string>();
   const pending = assignments.filter((item) => item.status !== 'complete');
   const update = async (assignment: CalendarAssignment) => {
     const event = await buildGoogleDeadlineEvent(assignment);
     desired.add(event.id);
-    const method = existingIds.has(event.id) ? 'PUT' : 'POST';
+    const saved = existingEvents.get(event.id);
+    // Ignore Google's extra metadata (etag, updated, creator, etc.). Only write
+    // when the managed deadline changes; leave custom reminders alone otherwise.
+    if (saved && saved.summary === event.summary && saved.description === event.description
+      && saved.start?.date === event.start.date && !saved.start.dateTime
+      && saved.end?.date === event.end.date && !saved.end.dateTime
+      && saved.transparency === event.transparency
+      && saved.extendedProperties?.private?.assignmentId === assignment.id
+      && saved.extendedProperties.private.courseflow === '1') return;
+    const method = saved ? 'PUT' : 'POST';
     const path = method === 'PUT' ? `/calendars/primary/events/${event.id}` : '/calendars/primary/events';
     // PUT replaces the old timed start/end instead of merging date and dateTime fields.
     await write(path, { method, body: JSON.stringify(event) });
@@ -73,7 +87,9 @@ export async function syncGoogleDeadlineEvents(
   // Personal Canvas feeds can contain hundreds of assignments. Bound concurrency
   // rather than serializing every Google round trip or flooding the API.
   for (let index = 0; index < pending.length; index += 5) {
-    await Promise.all(pending.slice(index, index + 5).map(update));
+    const results = await Promise.allSettled(pending.slice(index, index + 5).map(update));
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
   }
   for (const event of existing) {
     if (!desired.has(event.id)) await write(`/calendars/primary/events/${event.id}`, { method: 'DELETE' });

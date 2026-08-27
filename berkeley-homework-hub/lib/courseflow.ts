@@ -4,6 +4,8 @@ import { database } from './database';
 import { FALL_2026_SOURCES, COURSE_CATALOG, catalogBySourceType, matchCatalogSource, normalizeCourseCode } from './course-catalog';
 import { icsDateFields } from './ics-dates';
 import { createBcoursesService } from './bcourses-store';
+import { createSyncState } from './sync-state';
+import { reconcilePublicAssignments } from './public-assignments';
 
 let schemaReady: Promise<void> | null = null;
 
@@ -87,23 +89,8 @@ async function seedCourseRows(userId: string) {
   }));
 }
 
-async function reconcileCourseAssignments(userId: string, courseId: string, assignments: ScrapedAssignment[]) {
-  const database = db();
-  const current = await database.prepare('SELECT title,status FROM assignments WHERE user_id = ? AND course_id = ?').bind(userId, courseId).all<{ title: string; status: string }>();
-  const statuses = new Map(current.results.map((item) => [item.title.toLowerCase(), item.status]));
-  const validAssignments = Array.from(new Map(assignments
-    .filter((item) => Number.isFinite(new Date(item.dueAt).getTime()))
-    .map((item) => [item.title.toLowerCase(), item])).values());
-  if (!validAssignments.length) throw new Error('Source returned no valid assignment dates');
-  const now = new Date().toISOString();
-  await database.batch([
-    database.prepare('DELETE FROM assignments WHERE user_id = ? AND course_id = ?').bind(userId, courseId),
-    ...validAssignments.map((item) => database.prepare(`INSERT INTO assignments
-      (id,user_id,course_id,title,kind,due_at,status,source_url,updated_at,due_date_only,due_note) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(
-        `${courseId}-${safeId(item.title)}`, userId, courseId, item.title, item.kind, item.dueAt,
-        statuses.get(item.title.toLowerCase()) ?? 'open', item.sourceUrl, now, item.dueDateOnly ?? false, item.dueNote ?? '',
-      )),
-  ]);
+async function reconcileCourseAssignments(userId: string, courseId: string, assignments: ScrapedAssignment[], expected?: { sourceType: string; sourceUrl: string }) {
+  return reconcilePublicAssignments(db(), userId, courseId, assignments, expected);
 }
 
 async function ensureFall2026Sources(userId: string) {
@@ -124,11 +111,16 @@ async function ensureFall2026Sources(userId: string) {
   const marker = await database.prepare('SELECT id FROM integrations WHERE id = ? AND user_id = ?').bind(markerId, userId).first<{ id: string }>();
   if (marker) return;
 
-  const courses = await database.prepare("SELECT id,REPLACE(code, ' ', '') AS compactCode FROM courses WHERE user_id = ?").bind(userId).all<{ id: string; compactCode: string }>();
-  const cs = courses.results.find((course) => course.compactCode.toUpperCase() === 'CS61A');
-  const math = courses.results.find((course) => course.compactCode.toUpperCase() === 'MATH54');
-  if (cs) await reconcileCourseAssignments(userId, cs.id, FALL_2026_SNAPSHOT.cs61a);
-  if (math) await reconcileCourseAssignments(userId, math.id, FALL_2026_SNAPSHOT.math54);
+  // Bootstrap only empty official sources. A first-run migration must never
+  // overwrite a bCourses takeover (or a student's already-imported deadlines).
+  const courses = await database.prepare(`SELECT id,source_type AS sourceType,source_url AS sourceUrl FROM courses c
+    WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.course_id=c.id)`)
+    .bind(userId).all<{ id: string; sourceType: string; sourceUrl: string }>();
+  for (const key of ['cs61a', 'math54'] as const) {
+    const source = FALL_2026_SOURCES[key];
+    const course = courses.results.find(item => item.sourceType === source.sourceType && item.sourceUrl === source.sourceUrl);
+    if (course) await reconcileCourseAssignments(userId, course.id, FALL_2026_SNAPSHOT[key], course);
+  }
   await database.prepare('INSERT INTO integrations (id,user_id,provider,status,created_at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING')
     .bind(markerId, userId, 'fall26-official-sources', 'verified', now).run();
 }
@@ -152,7 +144,11 @@ export async function loadDashboard(userId: string): Promise<DashboardData> {
     await database.batch(invalidAssignmentIds.map((id) => database.prepare('DELETE FROM assignments WHERE id = ? AND user_id = ?').bind(id, userId)));
   }
   const lastSyncedAt = courses.map((course) => course.lastSyncedAt).filter(Boolean).sort().at(-1) ?? null;
-  return { courses, assignments, updates: 2, lastSyncedAt };
+  const data = { courses, assignments, updates: 0, lastSyncedAt };
+  const syncState = createSyncState(database);
+  await syncState.initialize(userId, data);
+  const sync = await syncState.view(userId);
+  return { ...data, ...sync, syncInfo: { ...sync.syncInfo, backgroundConfigured: (process.env.CRON_SECRET?.length ?? 0) >= 32 && process.env.VERCEL_ENV === 'production' } };
 }
 
 export function previewDashboard(): DashboardData {
@@ -171,7 +167,7 @@ export function previewDashboard(): DashboardData {
       ...FALL_2026_SNAPSHOT.cs61a.map((item) => assignment(`preview-cs-${safeId(item.title)}`, 'preview-cs61a', item)),
       ...FALL_2026_SNAPSHOT.math54.map((item) => assignment(`preview-math-${safeId(item.title)}`, 'preview-math54', item)),
     ].sort((a, b) => a.dueAt.localeCompare(b.dueAt)),
-    updates: 2,
+    updates: 0,
     lastSyncedAt: now,
   };
 }
@@ -246,7 +242,7 @@ export async function updateAssignmentStatus(userId: string, id: string, status:
   return loadDashboard(userId);
 }
 
-export async function syncUserCourses(userId: string): Promise<DashboardData> {
+export async function syncUserCourses(userId: string, sourceCache = new Map<string, Promise<ScrapedAssignment[]>>()): Promise<DashboardData> {
   await ensureSchema();
   await ensureFall2026Sources(userId);
   const database = db();
@@ -255,22 +251,25 @@ export async function syncUserCourses(userId: string): Promise<DashboardData> {
   try { await createBcoursesService(database, process.env.GOOGLE_TOKEN_ENCRYPTION_KEY ?? '').sync(userId); }
   catch { /* The private integration records a safe, user-visible error. */ }
   const courseRows = await database.prepare('SELECT id,source_type AS sourceType,source_url AS sourceUrl FROM courses WHERE user_id = ?').bind(userId).all<{ id: string; sourceType: string; sourceUrl: string }>();
-  for (const course of courseRows.results) {
-    if (course.sourceType === 'bcourses') continue;
+  const check = async (course: { id: string; sourceType: string; sourceUrl: string }) => {
+    if (course.sourceType === 'bcourses') return;
     const source = catalogBySourceType(course.sourceType);
     if (source?.availability === 'reference' || source?.availability === 'unconfirmed') {
-      await database.prepare("UPDATE courses SET sync_status = 'reference' WHERE id = ? AND user_id = ?").bind(course.id, userId).run();
-      continue;
+      await database.prepare("UPDATE courses SET sync_status = 'reference' WHERE id = ? AND user_id = ? AND source_type = ? AND source_url = ?").bind(course.id, userId, course.sourceType, course.sourceUrl).run();
+      return;
     }
     try {
-      const scraped = await scrapeCoursePage(course.sourceType, course.sourceUrl);
+      const key = JSON.stringify([course.sourceType, course.sourceUrl]);
+      if (!sourceCache.has(key)) sourceCache.set(key, scrapeCoursePage(course.sourceType, course.sourceUrl));
+      const scraped = await sourceCache.get(key)!;
       if (!scraped.length) throw new SourcePendingError('No published assignment deadlines found');
-      await reconcileCourseAssignments(userId, course.id, scraped);
-      await database.prepare('UPDATE courses SET sync_status = ?, last_synced_at = ? WHERE id = ? AND user_id = ?').bind(source?.availability === 'partial' ? 'partial' : 'verified', new Date().toISOString(), course.id, userId).run();
+      await reconcileCourseAssignments(userId, course.id, scraped, course);
+      await database.prepare('UPDATE courses SET sync_status = ?, last_synced_at = ? WHERE id = ? AND user_id = ? AND source_type = ? AND source_url = ?').bind(source?.availability === 'partial' ? 'partial' : 'verified', new Date().toISOString(), course.id, userId, course.sourceType, course.sourceUrl).run();
     } catch (error) {
-      await database.prepare('UPDATE courses SET sync_status = ? WHERE id = ? AND user_id = ?').bind(error instanceof SourcePendingError ? 'pending' : 'needs_attention', course.id, userId).run();
+      await database.prepare('UPDATE courses SET sync_status = ? WHERE id = ? AND user_id = ? AND source_type = ? AND source_url = ?').bind(error instanceof SourcePendingError ? 'pending' : 'needs_attention', course.id, userId, course.sourceType, course.sourceUrl).run();
     }
-  }
+  };
+  for (let index = 0; index < courseRows.results.length; index += 3) await Promise.all(courseRows.results.slice(index, index + 3).map(check));
   return loadDashboard(userId);
 }
 

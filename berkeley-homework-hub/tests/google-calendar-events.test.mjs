@@ -88,7 +88,7 @@ test('sync replaces a legacy timed event in place and remains duplicate-free on 
   };
   await syncGoogleDeadlineEvents([assignment], [...calendar.values()], write);
   await syncGoogleDeadlineEvents([assignment], [...calendar.values()], write);
-  assert.deepEqual(methods, ['PUT', 'PUT']);
+  assert.deepEqual(methods, ['PUT']);
   assert.equal(calendar.size, 1);
   assert.deepEqual(calendar.get(legacyId).start, { date: '2026-09-03' });
   assert.deepEqual(calendar.get(legacyId).end, { date: '2026-09-04' });
@@ -103,6 +103,19 @@ test('new assignments are inserted as all-day events', async () => {
   assert.equal(requests[0].method, 'POST');
   assert.equal(requests[0].path, '/calendars/primary/events');
   assert.deepEqual(JSON.parse(requests[0].body).start, { date: '2026-09-03' });
+});
+
+test('unchanged checks do not rewrite Google events; changed deadlines update the same ID', async () => {
+  const event = await buildGoogleDeadlineEvent(assignment);
+  const requests = [];
+  const write = async (path, init) => requests.push({ path, ...init });
+  await syncGoogleDeadlineEvents([assignment], [{ ...event, etag: 'google-metadata', reminders: { useDefault: false } }], write);
+  assert.equal(requests.length, 0);
+  await syncGoogleDeadlineEvents([{ ...assignment, dueAt: '2026-09-10T23:59:00-07:00' }], [event], write);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, 'PUT');
+  assert.equal(JSON.parse(requests[0].body).id, event.id);
+  assert.equal(JSON.parse(requests[0].body).start.date, '2026-09-10');
 });
 
 test('completed assignments are excluded and their managed events are removed', async () => {

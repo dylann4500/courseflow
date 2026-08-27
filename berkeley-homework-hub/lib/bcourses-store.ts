@@ -2,10 +2,11 @@ import type { database } from './database';
 import { BcoursesError, bcoursesAssignmentId, fetchBcoursesFeed, validateBcoursesFeedUrl, type FeedCourse, type ParsedBcoursesFeed } from './bcourses-feed.ts';
 import { encryptFeedUrl, decryptFeedUrl } from './bcourses-crypto.ts';
 import { normalizeCourseCode } from './course-catalog.ts';
+import { prefersBcourses } from './source-priority.ts';
 
 type DB = ReturnType<typeof database>;
 type Connection = { encryptedUrl: string; revision: string; snapshot: string; lastSyncedAt: string | null; lastError: string | null };
-type SavedCourse = { id: string; code: string; name: string; sourceUrl: string; sourceType: string };
+type SavedCourse = { id: string; code: string; name: string; sourceUrl: string; sourceType: string; syncStatus: string; term: string };
 export type BcoursesState = { configured: boolean; connected: boolean; lastSyncedAt: string | null; lastError: string | null; courses: (FeedCourse & { selected: boolean })[]; skipped: number; ignoredEvents: number; truncated: boolean };
 const schemas = new WeakMap<DB, Promise<void>>();
 const courseKey = (course: SavedCourse) => course.sourceUrl.match(/\/courses\/(\d+)$/)?.[1];
@@ -26,7 +27,7 @@ export function createBcoursesService(db: DB, secret: string, readFeed = fetchBc
       .bind(userId).first<Connection>();
   }
   async function savedCourses(userId: string) {
-    return (await db.prepare('SELECT id,code,name,source_url AS sourceUrl,source_type AS sourceType FROM courses WHERE user_id = ?').bind(userId).all<SavedCourse>()).results;
+    return (await db.prepare('SELECT id,code,name,source_url AS sourceUrl,source_type AS sourceType,sync_status AS syncStatus,term FROM courses WHERE user_id = ?').bind(userId).all<SavedCourse>()).results;
   }
   function configured() { return secret.length >= 32; }
   function requireConfig() { if (!configured()) throw new BcoursesError('Feed encryption is not configured. The site owner must set GOOGLE_TOKEN_ENCRYPTION_KEY to a secret of at least 32 characters.'); }
@@ -62,19 +63,26 @@ export function createBcoursesService(db: DB, secret: string, readFeed = fetchBc
     return { courses: parsed.courses.map(course => ({ ...course, selected: selected.has(course.key) })), skipped: parsed.skipped, ignoredEvents: parsed.ignoredEvents, truncated: parsed.truncated };
   }
 
-  async function persist(userId: string, row: Connection | null, encryptedUrl: string, parsed: ParsedBcoursesFeed, keys: string[], changeSelection: boolean) {
+  async function persist(userId: string, row: Connection | null, encryptedUrl: string, parsed: ParsedBcoursesFeed, keys: string[], changeSelection: boolean, replaceKeys: string[] = []) {
     const saved = await savedCourses(userId);
     const currentImported = saved.filter(course => course.sourceType === 'bcourses');
     const selected = new Set(keys);
     const available = new Map(parsed.courses.map(course => [course.key, course]));
     const retained = new Map(currentImported.map(course => [courseKey(course), course]));
+    const replacements = new Map<string, SavedCourse>();
     if (changeSelection) {
-      const codes = new Set(saved.filter(course => course.sourceType !== 'bcourses').map(course => normalizeCourseCode(course.code)));
+      const codes = new Set<string>();
       for (const key of keys) {
         const item = available.get(key) ?? retained.get(key);
         if (!item) throw new BcoursesError('A selected course is no longer in this feed. Preview it again.');
         const code = normalizeCourseCode(item.code);
-        if (codes.has(code)) throw new BcoursesError(`${item.code} is already connected. Remove its other source or choose only one section before importing.`);
+        if (codes.has(code)) throw new BcoursesError(`Choose only one section of ${item.code}.`);
+        const other = saved.find(course => course.sourceType !== 'bcourses' && normalizeCourseCode(course.code) === code);
+        if (other) {
+          if (!available.has(key) || !parsed.assignments.some(assignment => assignment.courseKey === key)) throw new BcoursesError('A replacement feed must contain assignment deadlines.');
+          if (!prefersBcourses(other, item.name) && !replaceKeys.includes(key)) throw new BcoursesError(`${item.code} is already connected to a verified or custom source. Confirm the switch to bCourses before saving.`);
+          replacements.set(key, other);
+        }
         codes.add(code);
       }
     }
@@ -95,9 +103,16 @@ export function createBcoursesService(db: DB, secret: string, readFeed = fetchBc
     }
     for (const key of keys) {
       const item = available.get(key);
-      const existing = retained.get(key);
+      const replaced = replacements.get(key);
+      const existing = retained.get(key) ?? replaced;
       if (!item && !existing) continue;
       const id = existing?.id ?? `bc-course-${crypto.randomUUID()}`;
+      if (replaced && item) {
+        queries.push(db.prepare(`SELECT id FROM courses WHERE id = ? AND user_id = ? AND ${gate} FOR UPDATE`).bind(id, userId, userId, revision));
+        queries.push(db.prepare(`UPDATE courses SET name = ?,source_type = 'bcourses',source_url = ?,instructor = 'Your enrolled section',
+          platform = 'bCourses calendar feed',term = 'From your bCourses feed',sync_status = 'verified' WHERE id = ? AND user_id = ? AND ${gate}`)
+          .bind(item.name, item.sourceUrl, id, userId, userId, revision));
+      }
       if (item && !existing) queries.push(db.prepare(`INSERT INTO courses
         (id,user_id,code,name,source_type,source_url,instructor,platform,term,accent,sync_status,last_synced_at,created_at)
         SELECT ?,?,?,?,'bcourses',?,'Your enrolled section','bCourses calendar feed','From your bCourses feed','purple','verified',?,? WHERE ${gate}`)
@@ -105,12 +120,16 @@ export function createBcoursesService(db: DB, secret: string, readFeed = fetchBc
       const courseAssignments = parsed.assignments.filter(assignment => assignment.courseKey === key);
       for (const assignment of courseAssignments) queries.push(db.prepare(`INSERT INTO assignments
         (id,user_id,course_id,title,kind,due_at,status,source_url,updated_at,due_date_only,due_note)
-        SELECT ?,?,?,?,?,?,'open',?,?,?,? WHERE ${gate}
+        SELECT ?,?,?,?,?,?,COALESCE((SELECT status FROM assignments WHERE user_id = ? AND course_id = ? AND LOWER(title) = LOWER(?) AND ? ORDER BY id LIMIT 1),'open'),?,?,?,? WHERE ${gate}
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,kind=excluded.kind,due_at=excluded.due_at,
         source_url=excluded.source_url,updated_at=excluded.updated_at,due_date_only=excluded.due_date_only,due_note=excluded.due_note
         WHERE assignments.user_id = excluded.user_id AND assignments.course_id = excluded.course_id`)
-        .bind(bcoursesAssignmentId(userId, key, assignment.uid), userId, id, assignment.title, assignment.kind, assignment.dueAt, assignment.sourceUrl, now, assignment.dueDateOnly,
+        .bind(bcoursesAssignmentId(userId, key, assignment.uid), userId, id, assignment.title, assignment.kind, assignment.dueAt, userId, id, assignment.title, !!replaced, assignment.sourceUrl, now, assignment.dueDateOnly,
           assignment.dueDateOnly ? 'bCourses publishes this as a date-only deadline. Check the assignment for any required submission time.' : 'Deadline from your personal bCourses calendar feed. Completion marks are local to Courseflow, not submission status.', userId, revision));
+      if (replaced) {
+        const importedIds = courseAssignments.map(assignment => bcoursesAssignmentId(userId, key, assignment.uid));
+        queries.push(db.prepare(`DELETE FROM assignments WHERE user_id = ? AND course_id = ? AND id NOT IN (${importedIds.map(() => '?').join(',')}) AND ${gate}`).bind(userId, id, ...importedIds, userId, revision));
+      }
       const cancelled = parsed.cancelled.filter(event => event.courseKey === key).map(event => bcoursesAssignmentId(userId, key, event.uid));
       if (cancelled.length) queries.push(db.prepare(`DELETE FROM assignments WHERE user_id = ? AND course_id = ? AND id IN (${cancelled.map(() => '?').join(',')}) AND ${gate}`).bind(userId, id, ...cancelled, userId, revision));
       // Canvas only exports a moving window and up to 1000 events. Never infer deletions
@@ -125,17 +144,18 @@ export function createBcoursesService(db: DB, secret: string, readFeed = fetchBc
     }
     const results = await db.transaction(queries);
     if (!Array.isArray(results[0]) || !results[0].length) throw new BcoursesError('The connection changed during this sync. Reopen bCourses and try again.');
-    return { imported: parsed.assignments.filter(assignment => selected.has(assignment.courseKey)).length, removedCourses: changeSelection ? currentImported.filter(course => !selected.has(courseKey(course)!)).length : 0 };
+    return { imported: parsed.assignments.filter(assignment => selected.has(assignment.courseKey)).length, removedCourses: changeSelection ? currentImported.filter(course => !selected.has(courseKey(course)!)).length : 0, replacedCourses: replacements.size };
   }
 
-  async function save(userId: string, keys: string[], url?: string) {
+  async function save(userId: string, keys: string[], url?: string, replaceKeys: string[] = []) {
     requireConfig();
     if (!Array.isArray(keys) || keys.length > 50 || keys.some(key => typeof key !== 'string' || !/^\d{1,20}$/.test(key)) || new Set(keys).size !== keys.length) throw new BcoursesError('Choose valid courses from the feed preview.');
+    if (!Array.isArray(replaceKeys) || replaceKeys.some(key => !keys.includes(key))) throw new BcoursesError('Confirm replacements only for selected courses.');
     const row = await connection(userId);
     if (!url && !row) throw new BcoursesError('Paste your Calendar Feed link first.');
     const feedUrl = url ? validateBcoursesFeedUrl(url) : decrypt(row!, userId);
     const parsed = await readFeed(feedUrl);
-    return persist(userId, row, url ? encryptFeedUrl(feedUrl, userId, secret) : row!.encryptedUrl, parsed, keys, true);
+    return persist(userId, row, url ? encryptFeedUrl(feedUrl, userId, secret) : row!.encryptedUrl, parsed, keys, true, replaceKeys);
   }
 
   async function sync(userId: string) {

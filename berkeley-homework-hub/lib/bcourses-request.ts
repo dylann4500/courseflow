@@ -22,7 +22,7 @@ export async function readBcoursesRequest(request: Request) {
     const value = JSON.parse(text + decoder.decode());
     if (!value || typeof value !== 'object' || Array.isArray(value) || !['preview', 'save', 'sync'].includes(value.action)
       || (value.feedUrl !== undefined && (typeof value.feedUrl !== 'string' || !value.feedUrl.trim()))) throw new Error();
-    return value as { action: 'preview' | 'save' | 'sync'; feedUrl?: string; courseKeys?: string[] };
+    return value as { action: 'preview' | 'save' | 'sync'; feedUrl?: string; courseKeys?: string[]; replaceCourseKeys?: string[] };
   } catch { throw new BcoursesError('Invalid bCourses connection details.'); }
   finally { await reader.cancel(); }
 }

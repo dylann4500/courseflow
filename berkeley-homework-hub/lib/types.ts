@@ -32,4 +32,8 @@ export type DashboardData = {
   assignments: AssignmentRecord[];
   updates: number;
   lastSyncedAt: string | null;
+  notifications?: SyncNotification[];
+  syncInfo?: { lastCompletedAt: string | null; lastError: string | null; running: boolean; queued: boolean; backgroundConfigured?: boolean };
 };
+
+export type SyncNotification = { id: string; kind: string; courseCode: string; title: string; message: string; createdAt: string };

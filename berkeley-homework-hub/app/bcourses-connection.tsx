@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { BcoursesState } from '../lib/bcourses-store';
 import type { CourseRecord, DashboardData } from '../lib/types';
 import { normalizeCourseCode } from '../lib/course-catalog';
+import { prefersBcourses } from '../lib/source-priority';
 
 type Preview = Pick<BcoursesState, 'courses' | 'skipped' | 'ignoredEvents' | 'truncated'>;
 
@@ -15,6 +16,7 @@ export default function BcoursesConnection({ courses, signedIn, signInPath, onCl
   const [preview, setPreview] = useState<Preview | null>(null);
   const [feedUrl, setFeedUrl] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
+  const [replaceKeys, setReplaceKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(signedIn ? 'loading' : null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -53,19 +55,21 @@ export default function BcoursesConnection({ courses, signedIn, signInPath, onCl
     try {
       const response = await fetch('/api/integrations/bcourses', {
         method: action === 'disconnect' ? 'DELETE' : 'POST', headers: { 'content-type': 'application/json' },
-        ...(action === 'disconnect' ? {} : { body: JSON.stringify({ action, ...(action !== 'sync' && feedUrl.trim() ? { feedUrl: feedUrl.trim() } : {}), ...(action === 'save' ? { courseKeys: selected } : {}) }) }),
+        ...(action === 'disconnect' ? {} : { body: JSON.stringify({ action, ...(action !== 'sync' && feedUrl.trim() ? { feedUrl: feedUrl.trim() } : {}), ...(action === 'save' ? { courseKeys: selected, replaceCourseKeys: replaceKeys.filter(key => selected.includes(key)) } : {}) }) }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? 'Could not update bCourses. Try again.');
       if (action === 'preview') {
         setPreview(result);
-        // New courses are opt-in, including after replacing a feed.
-        setSelected(result.courses.filter((course: BcoursesState['courses'][number]) => course.selected).map((course: BcoursesState['courses'][number]) => course.key));
+        setReplaceKeys([]);
+        // Already-chosen, unverified presets default to the more specific student feed.
+        // Entirely new courses and verified-source switches still require a choice.
+        setSelected(result.courses.filter((course: BcoursesState['courses'][number]) => course.selected || (result.courses.filter((candidate: BcoursesState['courses'][number]) => normalizeCourseCode(candidate.code) === normalizeCourseCode(course.code)).length === 1 && conflicts(course.code) && prefersBcourses(conflicts(course.code)!, course.name))).map((course: BcoursesState['courses'][number]) => course.key));
         setMessage(result.courses.length ? 'Feed checked. Choose the courses you want below.' : 'This feed has no supported assignment deadlines right now. You can still save the connection and check again later.');
       } else {
-        setState(result.state); setPreview(null); setFeedUrl(''); setShowLink(false);
+        setState(result.state); setPreview(null); setFeedUrl(''); setShowLink(false); setReplaceKeys([]);
         setSelected(result.state.courses.filter((course: BcoursesState['courses'][number]) => course.selected).map((course: BcoursesState['courses'][number]) => course.key));
-        const text = action === 'disconnect' ? 'bCourses disconnected and its imported classes removed.' : `${result.result?.imported ?? 0} assignment deadline(s) checked from your selected courses.`;
+        const text = action === 'disconnect' ? 'bCourses disconnected and its imported classes removed.' : `${result.result?.imported ?? 0} assignment deadline(s) checked.${result.result?.replacedCourses ? ` bCourses replaced ${result.result.replacedCourses} previous source(s).` : ''}`;
         const calendar = result.googleSync === 'synced' ? ' Google Calendar is updated.' : result.googleSync === 'failed' ? ' Saved in Courseflow, but Google Calendar did not finish. Retry Sync Google Calendar in integrations.' : ' Connect Google Calendar in integrations to send these deadlines there too.';
         setMessage(text + calendar); onUpdate(result.data, text + calendar);
       }
@@ -91,8 +95,10 @@ export default function BcoursesConnection({ courses, signedIn, signInPath, onCl
         <h3>Choose courses to import</h3><p>Check the full course label and semester. Only courses with dated assignments in the feed can be discovered.</p>
         <fieldset disabled={!!busy}><legend className="sr-only">bCourses courses</legend>{available.map(course => {
           const conflict = conflicts(course.code);
-          const sameCodeSelected = available.some(other => other.key !== course.key && selected.includes(other.key) && normalizeCourseCode(other.code) === normalizeCourseCode(course.code));
-          return <label key={course.key} className="bcourses-course"><input type="checkbox" checked={selected.includes(course.key)} disabled={!!conflict || sameCodeSelected} onChange={event => setSelected(keys => event.target.checked ? [...keys, course.key] : keys.filter(key => key !== course.key))}/><span><strong>{course.code}</strong><span>{course.name}</span><small>{course.assignmentCount} deadline(s) in latest feed{course.assignmentCount === 0 ? ' · Saved assignments are retained' : ''}</small>{conflict && <small className="bcourses-conflict">Already added from another source. Remove that class in Your classes first to avoid duplicate assignments.</small>}{sameCodeSelected && <small className="bcourses-conflict">Choose only one section of this class.</small>}</span></label>;
+          const sameCodeSelected = !selected.includes(course.key) && available.some(other => other.key !== course.key && selected.includes(other.key) && normalizeCourseCode(other.code) === normalizeCourseCode(course.code));
+          const automatic = conflict && prefersBcourses(conflict, course.name);
+          const canReplace = automatic || replaceKeys.includes(course.key);
+          return <div className="bcourses-choice" key={course.key}><label className="bcourses-course"><input type="checkbox" checked={selected.includes(course.key)} disabled={(!!conflict && !canReplace) || sameCodeSelected} onChange={event => setSelected(keys => event.target.checked ? [...keys, course.key] : keys.filter(key => key !== course.key))}/><span><strong>{course.code}</strong><span>{course.name}</span><small>{course.assignmentCount} deadline(s) in latest feed{course.assignmentCount === 0 ? ' · Saved assignments are retained' : ''}</small>{conflict && <small className="bcourses-conflict">{automatic ? 'bCourses takes priority over this unverified preset. Saving replaces its old source and assignments.' : canReplace ? 'You chose bCourses as the replacement. Saving removes the old source’s assignments.' : 'Your verified or custom external source is kept by default.'}</small>}{sameCodeSelected && <small className="bcourses-conflict">Choose only one section of this class.</small>}</span></label>{conflict && !automatic && !canReplace && <button type="button" className="bcourses-secondary" disabled={sameCodeSelected} onClick={() => { if (window.confirm(`Replace the existing source for ${course.code} with this bCourses section? Check its semester and section first. Only bCourses assignments will remain for this class.`)) { setReplaceKeys(keys => [...keys, course.key]); setSelected(keys => [...new Set([...keys, course.key])]); } }}>Use bCourses instead</button>}</div>;
         })}</fieldset>
         {!available.length && <p>No dated assignments found. Check that your instructor has published assignments with due dates in bCourses.</p>}
         {!!source.skipped && <p className="bcourses-notice">{source.skipped} assignment item(s) could not be safely read. Check bCourses for those deadlines; saved records are retained.</p>}
@@ -102,7 +108,7 @@ export default function BcoursesConnection({ courses, signedIn, signInPath, onCl
         {!!removed && <p className="bcourses-conflict">Saving removes {removed} deselected class(es) and their imported assignments. bCourses itself will not be changed.</p>}
       </div>}
       <div className="secure-note"><span>◇</span><p><strong>Private to your account.</strong> Your feed link is encrypted on the server and never shown in shared course sources. Anyone with the original link can read the feed—don’t share it. Completion checkmarks in Courseflow do not submit work or change bCourses.</p></div>
-      <p className="bcourses-footnote">Only published, dated assignments included by Canvas can be imported. PDFs, announcements, personal To Do items, grades, and submission status aren’t included. Canvas exports up to 1,000 items, 30 days back and 366 days ahead. Refresh available courses after new enrollments. Sync runs when you visit Courseflow or press Sync; unattended background syncing is not enabled yet.</p>
+      <p className="bcourses-footnote">Only published, dated assignments included by Canvas can be imported. PDFs, announcements, personal To Do items, grades, and submission status aren’t included. Canvas exports up to 1,000 items, 30 days back and 366 days ahead. Refresh available courses after new enrollments. Sources are checked while Courseflow is open and by the daily background schedule once the site owner enables it. Deadline changes appear in your dashboard updates.</p>
       <p className="bcourses-footnote">Already subscribed to the same feed directly in Google Calendar? Hide or unsubscribe from that copy to avoid seeing duplicates alongside Courseflow’s all-day deadlines.</p>
       {state?.connected && <button className="bcourses-disconnect" disabled={!!busy} onClick={() => void run('disconnect')}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect and remove bCourses imports'}</button>}
     </>}

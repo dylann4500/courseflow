@@ -1,10 +1,11 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types';
 import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCourse } from '../lib/course-catalog';
 import CoursePicker from './course-picker';
 import BcoursesConnection from './bcourses-connection';
+import SyncUpdates from './sync-updates';
 
 type Props = {
   initialData: DashboardData;
@@ -94,25 +95,27 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
   const [googleEmail, setGoogleEmail] = useState<string | null>(null);
   const [toast, setToast] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
-  const hasAutoSynced = useRef(false);
+  const syncRequest = useRef(false);
   const firstName = displayName.split(/[\s@]/)[0] || 'Bear';
 
-  const syncNow = async (quiet = false) => {
-    if (!signedIn || syncing) return;
+  const syncNow = useCallback(async (quiet = false, automatic = false) => {
+    if (!signedIn || syncRequest.current) return;
+    syncRequest.current = true;
     setSyncing(true);
     try {
-      const response = await fetch('/api/sync', { method: 'POST' });
+      const response = await fetch(`/api/sync${automatic ? '?automatic=1' : ''}`, { method: 'POST' });
       if (!response.ok) throw new Error('Sync paused');
       const updated: DashboardData & { googleSync?: string } = await response.json();
       setData(updated);
       const limited = updated.courses.filter((course) => course.syncStatus !== 'verified').length;
-      if (!quiet) setToast(updated.googleSync === 'failed' ? 'Classes checked, but Google Calendar did not finish. Retry Sync Google Calendar.' : limited ? `Sources checked. ${limited} class(es) have partial, pending, or unavailable feeds; review Your classes.` : 'Course sources synced successfully.');
+      if (!quiet) setToast(updated.googleSync === 'not_run' ? updated.syncInfo?.running ? 'Your sources are already being checked. Results will appear automatically.' : 'Your next source check is queued.' : updated.googleSync === 'failed' ? 'Classes checked, but Google Calendar did not finish. Retry Sync Google Calendar.' : limited ? `Sources checked. ${limited} class(es) have partial, pending, or unavailable feeds; review Your classes.` : 'Course sources synced successfully.');
     } catch {
       if (!quiet) setToast('One source needs attention. Your saved assignments are still here.');
     } finally {
+      syncRequest.current = false;
       setSyncing(false);
     }
-  };
+  }, [signedIn]);
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
@@ -123,13 +126,30 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       if (event.key === 'Escape') setModal(null);
     };
     window.addEventListener('keydown', keyboard);
-    if (signedIn && !hasAutoSynced.current) {
-      hasAutoSynced.current = true;
-      const timer = window.setTimeout(() => void syncNow(true), 900);
-      return () => { window.clearTimeout(timer); window.removeEventListener('keydown', keyboard); };
-    }
     return () => window.removeEventListener('keydown', keyboard);
-  }, [signedIn]);
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    const controller = new AbortController();
+    let polling = false;
+    const poll = async () => {
+      if (document.visibilityState !== 'visible' || polling || syncRequest.current) return;
+      polling = true;
+      try {
+        const response = await fetch('/api/dashboard', { cache: 'no-store', signal: controller.signal });
+        if (response.ok && !syncRequest.current && !controller.signal.aborted) setData(await response.json());
+      } catch { /* Keep the most recent dashboard during a temporary network failure. */ }
+      finally { polling = false; }
+    };
+    const check = () => { if (document.visibilityState === 'visible') void syncNow(true, true); };
+    const visible = () => { void poll(); check(); };
+    const initial = window.setTimeout(check, 900);
+    const periodic = window.setInterval(check, 15 * 60_000);
+    const refresh = window.setInterval(() => void poll(), 60_000);
+    document.addEventListener('visibilitychange', visible);
+    return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(periodic); window.clearInterval(refresh); document.removeEventListener('visibilitychange', visible); };
+  }, [signedIn, syncNow]);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -303,10 +323,11 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
           </aside>
 
           {!signedIn && <aside className="signin-banner"><div><strong>Your preview is ready.</strong><span>Sign in once to keep classes, completion status, and sync history across devices.</span></div><a href={signInPath}>Sign in securely <span>→</span></a></aside>}
+          {signedIn && <SyncUpdates data={data} onRead={(notifications, updates) => setData(current => ({ ...current, notifications, updates }))} />}
 
           <div className="stat-grid">
             <article className="stat-card"><span className="stat-icon blue">✓</span><div><span>Due this week</span><strong>{dueThisWeek} assignment{dueThisWeek === 1 ? '' : 's'}</strong></div><small>{dueSoon || 'No'} due in the next 24h</small></article>
-            <article className="stat-card"><span className="stat-icon gold">↯</span><div><span>Course updates</span><strong>{data.updates} new updates</strong></div><small>Since your last visit</small></article>
+            <article className="stat-card"><span className="stat-icon gold">↯</span><div><span>Course updates</span><strong>{data.updates} unread updates</strong></div><small>Saved until you mark them read</small></article>
             <article className="stat-card"><span className="stat-icon green">↻</span><div><span>Last synced</span><strong>{syncing ? 'Syncing…' : relativeSync(data.lastSyncedAt, currentTime)}</strong></div><small>{data.courses.length} sources connected</small></article>
           </div>
 

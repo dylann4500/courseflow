@@ -1,11 +1,11 @@
 import { loadDashboard } from './courseflow';
 import { database } from './database';
 import { siteUrl } from './site-url';
-import { syncGoogleDeadlineEvents } from './google-calendar-events';
+import { syncGoogleDeadlineEvents, type ExistingGoogleEvent } from './google-calendar-events';
 
 type GoogleConfig = { clientId: string; clientSecret: string; encryptionKey: string; siteUrl: string };
 type TokenResponse = { access_token?: string; refresh_token?: string; error?: string; error_description?: string };
-type GoogleEvent = { id: string };
+type GoogleEvent = ExistingGoogleEvent;
 export type GoogleOAuthUser = { userId: string; displayName: string; email: string; fullName: string | null };
 
 function config(): GoogleConfig | null {
@@ -134,6 +134,7 @@ async function accessToken(userId: string) {
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: settings.clientId, client_secret: settings.clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
+    signal: AbortSignal.timeout(15_000),
   });
   const token = await response.json() as TokenResponse;
   if (!response.ok || !token.access_token) throw new Error(token.error_description ?? 'Google access could not be refreshed.');
@@ -143,6 +144,7 @@ async function accessToken(userId: string) {
 async function googleRequest(path: string, token: string, init?: RequestInit) {
   const response = await fetch(`https://www.googleapis.com/calendar/v3${path}`, {
     ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(init?.headers ?? {}) },
+    signal: AbortSignal.timeout(15_000),
   });
   // Concurrent syncs use the same deterministic event ID. Recover an insert race
   // by replacing that one managed event, never by creating another ID.

@@ -1,18 +1,35 @@
 import Dashboard from './dashboard';
 import { chatGPTSignInPath, getChatGPTUser } from './chatgpt-auth';
 import { loadDashboard, previewDashboard } from '../lib/courseflow';
+import Welcome from './welcome';
+import Onboarding from './onboarding';
+import { loadUserProfile } from '../lib/profile-server';
+import { googleCalendarStatus } from '../lib/google-calendar';
+import { googleAuthMessage } from '../lib/auth-flow';
+import { missingGoogleConfiguration } from '../lib/google-config';
 
 export const dynamic = 'force-dynamic';
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
   const user = await getChatGPTUser();
+  const googleResult = typeof params.google === 'string' ? params.google : undefined;
+  if (!user && params.demo !== '1') return <Welcome signInPath={chatGPTSignInPath('/')} error={googleAuthMessage(googleResult)}
+    localSetup={process.env.NODE_ENV === 'development' && googleResult === 'setup_required' ? missingGoogleConfiguration('signin') : undefined} />;
+  const profile = user ? await loadUserProfile(user) : null;
   const data = user ? await loadDashboard(user.userId) : previewDashboard();
-  const displayName = user?.fullName ?? user?.email.split('@')[0] ?? 'Alex Doe';
+  if (user && profile && (!profile.completedAt || params.setup === '1')) {
+    const calendar = await googleCalendarStatus(user.userId);
+    return <Onboarding profile={profile} email={user.email} initialData={data}
+      initialStep={params.setup === '1' ? params.step === '2' ? 2 : 0 : profile.step}
+      calendar={calendar} authError={googleAuthMessage(googleResult)} justConnected={googleResult === 'connected'} />;
+  }
+  const displayName = profile?.name ?? user?.fullName ?? user?.email.split('@')[0] ?? 'Demo Student';
   return (
     <Dashboard
       initialData={data}
       displayName={displayName}
-      email={user?.email ?? 'alex@berkeley.edu'}
+      email={user?.email ?? 'Demo workspace'}
       signedIn={Boolean(user)}
       signInPath={chatGPTSignInPath('/')}
       currentTime={new Date().toISOString()}

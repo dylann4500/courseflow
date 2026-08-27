@@ -6,6 +6,7 @@ import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCours
 import CoursePicker from './course-picker';
 import BcoursesConnection from './bcourses-connection';
 import SyncUpdates from './sync-updates';
+import Link from 'next/link';
 
 type Props = {
   initialData: DashboardData;
@@ -159,10 +160,11 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       setGoogleConfigured(status.configured);
       setGoogleConnected(status.connected);
       setGoogleEmail(status.googleEmail);
-    });
+    }).catch(() => { /* A temporary status failure must not break the dashboard. */ });
     const result = new URLSearchParams(window.location.search).get('google');
     if (result) {
-      window.setTimeout(() => setToast(result === 'connected' ? 'Google Calendar connected and assignments synced.' : result === 'setup_required' ? 'Google OAuth still needs app credentials.' : result === 'denied' ? 'Google Calendar access was not granted.' : 'Google Calendar connection failed.'), 0);
+      window.setTimeout(() => setToast(result === 'signed_in' ? 'Welcome back to Courseflow.' : result === 'connected' ? 'Google Calendar connected. Syncing your assignments…' : result === 'setup_required' ? 'Google OAuth still needs app credentials.' : result === 'denied' ? 'Google Calendar access was not granted.' : 'Google Calendar connection failed. Please try again.'), 0);
+      if (result === 'connected') void fetch('/api/integrations/google/sync', { method: 'POST' }).then(response => setToast(response.ok ? 'Google Calendar synced.' : 'Calendar connected, but sync did not finish. Retry in integrations.')).catch(() => setToast('Calendar connected. Retry its first sync in integrations.'));
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, [signedIn]);
@@ -293,12 +295,13 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
         <div className="sidebar-spacer" />
         <nav aria-label="Account navigation">
           <button className="nav-item nav-button" onClick={() => setModal('sync')}><Icon>↻</Icon>Sync & integrations</button>
-          <a className="nav-item" href="#settings"><Icon>⚙</Icon>Settings</a>
+          <Link className="nav-item" href={signedIn ? '/?setup=1' : '/'}><Icon>⚙</Icon>{signedIn ? 'Setup & profile' : 'Back to welcome'}</Link>
+          {signedIn && <a className="nav-item" href="/api/auth/signout"><Icon>↪</Icon>Sign out</a>}
         </nav>
         {signedIn ? (
-          <a className="profile-chip" href="/api/auth/signout?return_to=/">
+          <Link className="profile-chip" href="/?setup=1" aria-label="Edit your profile or replay setup">
             <div className="avatar">{initials(displayName)}</div><div><strong>{displayName}</strong><span>{email}</span></div><span className="profile-more">•••</span>
-          </a>
+          </Link>
         ) : (
           <a className="profile-chip" href={signInPath}><div className="avatar">?</div><div><strong>Sign in</strong><span>Save your classes</span></div><span className="profile-more">→</span></a>
         )}
@@ -324,6 +327,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
 
           {!signedIn && <aside className="signin-banner"><div><strong>Your preview is ready.</strong><span>Sign in once to keep classes, completion status, and sync history across devices.</span></div><a href={signInPath}>Sign in securely <span>→</span></a></aside>}
           {signedIn && <SyncUpdates data={data} onRead={(notifications, updates) => setData(current => ({ ...current, notifications, updates }))} />}
+          {signedIn && !data.courses.length && <aside className="signin-banner"><div><strong>Your workspace is ready for your classes.</strong><span>Import your bCourses feed or choose a public course source to see deadlines here.</span></div><button className="primary-button" onClick={() => setModal('add')}>Add your first class →</button></aside>}
 
           <div className="stat-grid">
             <article className="stat-card"><span className="stat-icon blue">✓</span><div><span>Due this week</span><strong>{dueThisWeek} assignment{dueThisWeek === 1 ? '' : 's'}</strong></div><small>{dueSoon || 'No'} due in the next 24h</small></article>
@@ -349,7 +353,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
                   <div className={`due ${dueLabel(assignment.dueAt, currentTime) === 'Today' ? 'urgent' : ''}`}><span>{dueLabel(assignment.dueAt, currentTime)}</span><strong>{assignment.dueDateOnly ? 'See deadline note' : dueTime(assignment.dueAt)}</strong></div>
                   {assignment.sourceUrl ? <a className="more" href={assignment.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${assignment.title} source`}>↗</a> : null}
                 </article>
-              )) : <div className="empty-state"><span>{hasLimitedSources ? '◇' : '✓'}</span><strong>{hasLimitedSources ? 'No matching imported assignments.' : 'You’re all caught up.'}</strong><p>{hasLimitedSources ? 'Some class feeds are partial or unavailable. Check Your classes and the official sources.' : 'Try another course or clear your search.'}</p></div>}
+              )) : <div className="empty-state"><span>{hasLimitedSources ? '◇' : '✓'}</span><strong>{!data.courses.length ? 'No classes connected yet.' : hasLimitedSources ? 'No matching imported assignments.' : 'You’re all caught up.'}</strong><p>{!data.courses.length ? 'Add a class to start bringing your assignments together.' : hasLimitedSources ? 'Some class feeds are partial or unavailable. Check Your classes and the official sources.' : 'Try another course or clear your search.'}</p></div>}
             </div>
           </section>
 

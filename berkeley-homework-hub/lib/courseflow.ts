@@ -69,32 +69,13 @@ function safeId(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70);
 }
 
-async function seedCourseRows(userId: string) {
-  const database = db();
-  const [existing, seededBefore] = await Promise.all([
-    database.prepare('SELECT COUNT(*) AS count FROM courses WHERE user_id = ?').bind(userId).first<{ count: number }>(),
-    database.prepare("SELECT id FROM integrations WHERE user_id = ? AND provider = 'fall26-official-sources'").bind(userId).first<{ id: string }>(),
-  ]);
-  if (Number(existing?.count ?? 0) > 0 || seededBefore) return;
-  const now = new Date().toISOString();
-  const prefix = `seed-${safeId(userId)}`;
-  await database.batch((['cs61a', 'math54'] as const).map((key) => {
-    const source = FALL_2026_SOURCES[key];
-    return database.prepare(`INSERT INTO courses
-    (id,user_id,code,name,source_type,source_url,instructor,platform,term,accent,sync_status,last_synced_at,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`).bind(
-      `${prefix}-${key}`, userId, source.code, source.name, source.sourceType, source.sourceUrl,
-      source.instructor, source.platform, source.term, source.accent, 'verified', now, now,
-    );
-  }));
-}
 
 async function reconcileCourseAssignments(userId: string, courseId: string, assignments: ScrapedAssignment[], expected?: { sourceType: string; sourceUrl: string }) {
   return reconcilePublicAssignments(db(), userId, courseId, assignments, expected);
 }
 
 async function ensureFall2026Sources(userId: string) {
-  await seedCourseRows(userId);
+  // New accounts start empty; onboarding adds only the student's chosen classes.
   const database = db();
   const now = new Date().toISOString();
   const saved = await database.prepare('SELECT source_type AS sourceType,name,source_url AS sourceUrl,instructor,platform,term,accent FROM courses WHERE user_id = ?').bind(userId).all<CourseRecord>();

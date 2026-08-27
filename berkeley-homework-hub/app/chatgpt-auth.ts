@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { safeReturnPath } from '../lib/auth-flow';
 
 export type ChatGPTUser = {
   userId: string;
@@ -76,7 +77,7 @@ export async function requireChatGPTUser(returnTo: string): Promise<ChatGPTUser>
 }
 
 export function chatGPTSignInPath(returnTo: string): string {
-  return `/api/integrations/google/start?return_to=${encodeURIComponent(safeRelativeReturnPath(returnTo))}`;
+  return `/api/integrations/google/start?intent=signin&return_to=${encodeURIComponent(safeRelativeReturnPath(returnTo))}`;
 }
 
 export function chatGPTSignOutPath(returnTo = '/'): string {
@@ -84,11 +85,5 @@ export function chatGPTSignOutPath(returnTo = '/'): string {
 }
 
 export function safeRelativeReturnPath(value: string): string {
-  if (!value.startsWith('/') || value.startsWith('//')) return '/';
-  try {
-    const url = new URL(value, 'https://app.local');
-    return url.origin === 'https://app.local' ? `${url.pathname}${url.search}${url.hash}` : '/';
-  } catch {
-    return '/';
-  }
+  return safeReturnPath(value);
 }

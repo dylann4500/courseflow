@@ -1,0 +1,11 @@
+import { getChatGPTUser } from '../../../../chatgpt-auth';
+import { syncGoogleCalendar } from '../../../../../lib/google-calendar';
+
+export const dynamic = 'force-dynamic';
+
+export async function POST() {
+  const user = await getChatGPTUser();
+  if (!user) return Response.json({ error: 'Sign in first.' }, { status: 401 });
+  try { return Response.json(await syncGoogleCalendar(user.userId)); }
+  catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Google Calendar sync failed.' }, { status: 502 }); }
+}

@@ -1,0 +1,339 @@
+'use client';
+
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types';
+
+type Props = {
+  initialData: DashboardData;
+  displayName: string;
+  email: string;
+  signedIn: boolean;
+  signInPath: string;
+  currentTime: string;
+};
+
+const BERKELEY_TIME_ZONE = 'America/Los_Angeles';
+
+function zonedParts(value: string | Date) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: BERKELEY_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(value));
+  const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour') };
+}
+
+function dateKey(value: string | Date) {
+  const { year, month, day } = zonedParts(value);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function initials(name: string) {
+  return name.split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase();
+}
+
+function dueLabel(value: string, currentTime: string) {
+  const due = new Date(value);
+  const dueParts = zonedParts(due);
+  const todayParts = zonedParts(currentTime);
+  const dueDay = Date.UTC(dueParts.year, dueParts.month - 1, dueParts.day);
+  const todayDay = Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day);
+  const diff = Math.round((dueDay - todayDay) / 86_400_000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  return due.toLocaleDateString('en-US', { timeZone: BERKELEY_TIME_ZONE, weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function dueTime(value: string) {
+  return new Date(value).toLocaleTimeString('en-US', { timeZone: BERKELEY_TIME_ZONE, hour: 'numeric', minute: '2-digit' });
+}
+
+function relativeSync(value: string | null, currentTime: string) {
+  if (!value) return 'Ready to sync';
+  const minutes = Math.floor((new Date(currentTime).getTime() - new Date(value).getTime()) / 60_000);
+  if (minutes < 1) return 'Just now';
+  if (minutes === 1) return '1 minute ago';
+  if (minutes < 60) return `${minutes} minutes ago`;
+  return new Date(value).toLocaleTimeString('en-US', { timeZone: BERKELEY_TIME_ZONE, hour: 'numeric', minute: '2-digit' });
+}
+
+function startOfWeek(currentTime: string) {
+  const { year, month, day } = zonedParts(currentTime);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date;
+}
+
+function Icon({ children }: { children: React.ReactNode }) {
+  return <span className="nav-icon" aria-hidden="true">{children}</span>;
+}
+
+function buildPreviewCalendar(data: DashboardData) {
+  const escape = (value: string) => value.replace(/[\\;,]/g, (match) => `\\${match}`);
+  const format = (value: string) => new Date(value).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const events = data.assignments.filter((item) => item.status !== 'complete').map((item) => [
+    'BEGIN:VEVENT', `UID:${item.id}@courseflow`, `DTSTAMP:${format(new Date().toISOString())}`,
+    `DTSTART:${format(item.dueAt)}`, `SUMMARY:${escape(`${item.courseCode} · ${item.title}`)}`, 'END:VEVENT',
+  ].join('\r\n')).join('\r\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Courseflow//EN', events, 'END:VCALENDAR'].join('\r\n');
+}
+
+export default function Dashboard({ initialData, displayName, email, signedIn, signInPath, currentTime }: Props) {
+  const [data, setData] = useState(initialData);
+  const [query, setQuery] = useState('');
+  const [courseFilter, setCourseFilter] = useState('all');
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [modal, setModal] = useState<'add' | 'sync' | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [connectingCalendar, setConnectingCalendar] = useState(false);
+  const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleConfigured, setGoogleConfigured] = useState(true);
+  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const hasAutoSynced = useRef(false);
+  const firstName = displayName.split(/[\s@]/)[0] || 'Bear';
+
+  const syncNow = async (quiet = false) => {
+    if (!signedIn || syncing) return;
+    setSyncing(true);
+    try {
+      const response = await fetch('/api/sync', { method: 'POST' });
+      if (!response.ok) throw new Error('Sync paused');
+      setData(await response.json());
+      const googleResponse = googleConnected ? await fetch('/api/integrations/google/sync', { method: 'POST' }) : null;
+      if (!quiet) setToast(googleResponse && !googleResponse.ok ? 'Classes synced, but Google Calendar needs to reconnect.' : 'Course pages and calendar synced successfully.');
+    } catch {
+      if (!quiet) setToast('One source needs attention. Your saved assignments are still here.');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    const keyboard = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+      if (event.key === 'Escape') setModal(null);
+    };
+    window.addEventListener('keydown', keyboard);
+    if (signedIn && !hasAutoSynced.current) {
+      hasAutoSynced.current = true;
+      const timer = window.setTimeout(() => void syncNow(true), 900);
+      return () => { window.clearTimeout(timer); window.removeEventListener('keydown', keyboard); };
+    }
+    return () => window.removeEventListener('keydown', keyboard);
+  }, [signedIn]);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    void fetch('/api/integrations/google/status').then(async (response) => {
+      if (!response.ok) return;
+      const status = await response.json();
+      setGoogleConfigured(status.configured);
+      setGoogleConnected(status.connected);
+      setGoogleEmail(status.googleEmail);
+    });
+    const result = new URLSearchParams(window.location.search).get('google');
+    if (result) {
+      window.setTimeout(() => setToast(result === 'connected' ? 'Google Calendar connected and assignments synced.' : result === 'setup_required' ? 'Google OAuth still needs app credentials.' : result === 'denied' ? 'Google Calendar access was not granted.' : 'Google Calendar connection failed.'), 0);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [signedIn]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(''), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const openAssignments = data.assignments.filter((item) => item.status !== 'complete');
+  const filteredAssignments = data.assignments.filter((item) => {
+    const matchesQuery = `${item.title} ${item.courseCode} ${item.kind}`.toLowerCase().includes(query.toLowerCase());
+    const matchesCourse = courseFilter === 'all' || item.courseId === courseFilter;
+    const matchesStatus = showCompleted || item.status !== 'complete';
+    return matchesQuery && matchesCourse && matchesStatus;
+  });
+  const referenceNow = new Date(currentTime).getTime();
+  const dueThisWeek = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 7 * 86_400_000).length;
+  const dueSoon = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 24 * 60 * 60_000).length;
+
+  const week = useMemo(() => {
+    const monday = startOfWeek(currentTime);
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(monday);
+      date.setUTCDate(monday.getUTCDate() + index);
+      const count = openAssignments.filter((item) => {
+        return dateKey(item.dueAt) === date.toISOString().slice(0, 10);
+      }).length;
+      return { date, count, today: date.toISOString().slice(0, 10) === dateKey(currentTime) };
+    });
+  }, [data.assignments, currentTime]);
+
+  const toggleAssignment = async (assignment: AssignmentRecord) => {
+    const status = assignment.status === 'complete' ? 'open' : 'complete';
+    setData((current) => ({ ...current, assignments: current.assignments.map((item) => item.id === assignment.id ? { ...item, status } : item) }));
+    if (!signedIn) {
+      setToast('Preview updated. Sign in to save progress across devices.');
+      return;
+    }
+    const response = await fetch('/api/assignments', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: assignment.id, status }) });
+    if (response.ok) {
+      setData(await response.json());
+      if (googleConnected) void fetch('/api/integrations/google/sync', { method: 'POST' });
+    }
+    else setToast('That change could not be saved.');
+  };
+
+  const addClass = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!signedIn) {
+      setModal(null);
+      setToast('Sign in to connect and securely save a class.');
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    const response = await fetch('/api/courses', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: form.get('code'), name: form.get('name'), sourceUrl: form.get('sourceUrl') }),
+    });
+    const result = await response.json();
+    if (response.ok) {
+      setData(result); setModal(null); setToast('Class connected. Syncing its assignment page next.'); void syncNow(true);
+    } else setToast(result.error ?? 'Could not connect that class.');
+  };
+
+  const exportCalendar = () => {
+    if (signedIn) { window.location.href = '/api/calendar'; return; }
+    const blob = new Blob([buildPreviewCalendar(data)], { type: 'text/calendar' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = 'courseflow-preview.ics'; anchor.click(); URL.revokeObjectURL(url);
+    setToast('Calendar file exported.');
+  };
+
+  const connectGoogleCalendar = () => {
+    if (!signedIn) { setToast('Sign in before connecting Google Calendar.'); return; }
+    if (!googleConfigured) { setToast('Google OAuth needs its app credentials before it can connect.'); return; }
+    setConnectingCalendar(true);
+    window.location.href = '/api/integrations/google/start';
+  };
+
+  const disconnectGoogle = async () => {
+    const response = await fetch('/api/integrations/google/disconnect', { method: 'DELETE' });
+    if (response.ok) { setGoogleConnected(false); setGoogleEmail(null); setToast('Google Calendar disconnected and access revoked.'); }
+    else setToast('Could not disconnect Google Calendar.');
+  };
+
+  const addKnownClass = async (preset: { code: string; name: string; sourceUrl: string }) => {
+    if (!signedIn) { setModal(null); setToast('Sign in to connect and securely save a class.'); return; }
+    const response = await fetch('/api/courses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(preset) });
+    const result = await response.json();
+    if (response.ok) { setData(result); setModal(null); setToast(`${preset.code} connected from its official Fall 2026 page.`); void syncNow(true); }
+    else setToast(result.error?.includes('UNIQUE') ? `${preset.code} is already connected.` : (result.error ?? 'Could not connect that class.'));
+  };
+
+  const removeClass = async (course: CourseRecord) => {
+    if (!signedIn) { setToast('Sign in to manage connected classes.'); return; }
+    if (!window.confirm(`Remove ${course.code} and all of its assignments from Courseflow?`)) return;
+    const response = await fetch('/api/courses', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: course.id }) });
+    const result = await response.json();
+    if (!response.ok) { setToast(result.error ?? 'Could not remove that class.'); return; }
+    setData(result);
+    if (courseFilter === course.id) setCourseFilter('all');
+    if (googleConnected) void fetch('/api/integrations/google/sync', { method: 'POST' });
+    setToast(`${course.code} and its assignments were removed.`);
+  };
+
+  return (
+    <main className="app-shell">
+      {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
+      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
+        <div className="brand"><span className="brand-mark">C</span><span>Courseflow</span></div>
+        <nav aria-label="Main navigation" onClick={() => setMobileOpen(false)}>
+          <a className="nav-item active" href="#dashboard"><Icon>⌂</Icon>Dashboard</a>
+          <a className="nav-item" href="#assignments"><Icon>✓</Icon>Assignments<span className="nav-count">{openAssignments.length}</span></a>
+          <a className="nav-item" href="#calendar"><Icon>□</Icon>Calendar</a>
+          <a className="nav-item" href="#courses"><Icon>▱</Icon>Courses</a>
+        </nav>
+        <div className="sidebar-spacer" />
+        <nav aria-label="Account navigation">
+          <button className="nav-item nav-button" onClick={() => setModal('sync')}><Icon>↻</Icon>Sync & integrations</button>
+          <a className="nav-item" href="#settings"><Icon>⚙</Icon>Settings</a>
+        </nav>
+        {signedIn ? (
+          <a className="profile-chip" href="/api/auth/signout?return_to=/">
+            <div className="avatar">{initials(displayName)}</div><div><strong>{displayName}</strong><span>{email}</span></div><span className="profile-more">•••</span>
+          </a>
+        ) : (
+          <a className="profile-chip" href={signInPath}><div className="avatar">?</div><div><strong>Sign in</strong><span>Save your classes</span></div><span className="profile-more">→</span></a>
+        )}
+      </aside>
+
+      <section className="workspace" id="dashboard">
+        <header className="topbar">
+          <button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>☰</button>
+          <label className="search"><span>⌕</span><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search assignments" placeholder="Search assignments..."/><kbd>⌘ K</kbd></label>
+          <div className="top-actions"><button className="icon-button" aria-label="Sync course pages" onClick={() => void syncNow()}>{syncing ? <span className="spinner"/> : '↻'}<span className="unread"/></button><button className="primary-button" onClick={() => setModal('add')}><span>＋</span>Add class</button></div>
+        </header>
+
+        <div className="content">
+          <div className="eyebrow"><span className={`live-dot ${data.courses.some((course) => course.syncStatus === 'needs_attention') ? 'warn' : ''}`}/>{syncing ? 'CHECKING FALL 2026 SOURCES' : 'FALL 2026 SOURCES VERIFIED'}</div>
+          <h1>Good {zonedParts(currentTime).hour < 12 ? 'morning' : zonedParts(currentTime).hour < 18 ? 'afternoon' : 'evening'}, {firstName}.</h1>
+          <p className="lede">Here’s what’s happening with your coursework.</p>
+
+          <aside className="term-banner">
+            <span className="term-check">✓</span>
+            <div><strong>Official Fall 2026 course sources</strong><small>CS 61A · Math 54 · CS 61B · Data 8</small></div>
+            <a href="#courses">Review sources <span>→</span></a>
+          </aside>
+
+          {!signedIn && <aside className="signin-banner"><div><strong>Your preview is ready.</strong><span>Sign in once to keep classes, completion status, and sync history across devices.</span></div><a href={signInPath}>Sign in securely <span>→</span></a></aside>}
+
+          <div className="stat-grid">
+            <article className="stat-card"><span className="stat-icon blue">✓</span><div><span>Due this week</span><strong>{dueThisWeek} assignment{dueThisWeek === 1 ? '' : 's'}</strong></div><small>{dueSoon || 'No'} due in the next 24h</small></article>
+            <article className="stat-card"><span className="stat-icon gold">↯</span><div><span>Course updates</span><strong>{data.updates} new updates</strong></div><small>Since your last visit</small></article>
+            <article className="stat-card"><span className="stat-icon green">↻</span><div><span>Last synced</span><strong>{syncing ? 'Syncing…' : relativeSync(data.lastSyncedAt, currentTime)}</strong></div><small>{data.courses.length} sources connected</small></article>
+          </div>
+
+          <section className="week-card" id="calendar">
+            <div className="section-heading"><div><span className="section-kicker">THIS WEEK</span><h2>{week[0].date.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric' })}–{week[6].date.toLocaleDateString('en-US', { timeZone: 'UTC', day: 'numeric' })}</h2></div><button onClick={exportCalendar}>Export calendar <span>→</span></button></div>
+            <div className="week-row">
+              {week.map((item) => <div className={`day ${item.today ? 'active' : ''}`} key={item.date.toISOString()}><span>{item.date.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' }).toUpperCase()}</span><strong>{item.date.getUTCDate()}</strong><div className="date-dots">{Array.from({length:Math.min(item.count, 3)}).map((_, index) => <i className={index % 2 ? 'gold-dot' : ''} key={index}/>)}</div></div>)}
+            </div>
+          </section>
+
+          <section className="assignments-section" id="assignments">
+            <div className="section-heading assignments-heading"><div><span className="section-kicker">UP NEXT</span><h2>Upcoming assignments</h2></div><div className="filters"><select aria-label="Filter by course" value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}><option value="all">All courses</option>{data.courses.map((course) => <option key={course.id} value={course.id}>{course.code}</option>)}</select><button className={showCompleted ? 'filter-active' : ''} onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? 'Hide completed' : 'Show completed'}</button></div></div>
+            <div className="assignment-list">
+              {filteredAssignments.length ? filteredAssignments.map((assignment) => (
+                <article className={`assignment ${assignment.status === 'complete' ? 'complete' : ''}`} key={assignment.id}>
+                  <button className={`check ${assignment.status === 'complete' ? 'checked' : ''}`} aria-label={`${assignment.status === 'complete' ? 'Reopen' : 'Complete'} ${assignment.title}`} onClick={() => void toggleAssignment(assignment)}>{assignment.status === 'complete' ? '✓' : ''}</button>
+                  <span className={`course-badge ${assignment.accent}`}>{assignment.courseCode.replace(/[^0-9A-Z]/g, '').slice(-3)}</span>
+                  <div className="assignment-copy"><span>{assignment.courseCode} · FALL 2026</span><h3>{assignment.title}</h3><p>{assignment.kind} · {data.courses.find((course) => course.id === assignment.courseId)?.platform ?? 'Official course page'}</p></div>
+                  <div className={`due ${dueLabel(assignment.dueAt, currentTime) === 'Today' ? 'urgent' : ''}`}><span>{dueLabel(assignment.dueAt, currentTime)}</span><strong>{dueTime(assignment.dueAt)}</strong></div>
+                  {assignment.sourceUrl ? <a className="more" href={assignment.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${assignment.title} source`}>↗</a> : null}
+                </article>
+              )) : <div className="empty-state"><span>✓</span><strong>You’re all caught up.</strong><p>Try another course or clear your search.</p></div>}
+            </div>
+          </section>
+
+          <section className="sources-section" id="courses">
+            <div className="section-heading"><div><span className="section-kicker">CONNECTED SOURCES</span><h2>Your classes</h2></div><button onClick={() => setModal('add')}>Add another <span>→</span></button></div>
+            <div className="source-grid">
+              {data.courses.map((course) => <article className="source-card" key={course.id}><span className={`course-badge ${course.accent}`}>{course.code.replace(/[^0-9A-Z]/g, '').slice(-3)}</span><div><strong>{course.code}<em>VERIFIED</em></strong><span>{course.instructor} · {course.term}</span><small><i className={course.syncStatus === 'needs_attention' ? 'status-warn' : ''}/> {course.syncStatus === 'needs_attention' ? 'Check source page' : `Synced ${relativeSync(course.lastSyncedAt, currentTime)}`}<b>{course.platform}</b></small></div><div className="source-actions"><a href={course.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open official Fall 2026 source page for ${course.code}`}>↗</a><button onClick={() => void removeClass(course)} aria-label={`Remove ${course.code}`}>×</button></div></article>)}
+            </div>
+          </section>
+        </div>
+      </section>
+
+      {modal && <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
+        {modal === 'add' ? <section className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">＋</span><p className="section-kicker">FALL 2026 CATALOG</p><h2 id="add-title">Add a class</h2><p className="modal-lede">Choose a verified public source, or paste another instructor’s assignment page.</p><div className="catalog-grid"><button onClick={() => void addKnownClass({ code:'CS 61B', name:'Data Structures', sourceUrl:'https://fa26.datastructur.es/' })}><strong>CS 61B</strong><small>Hug & Sabin · Gradescope</small><span>＋</span></button><button onClick={() => void addKnownClass({ code:'DATA 8', name:'Foundations of Data Science', sourceUrl:'https://data8.org/fa26/' })}><strong>DATA 8</strong><small>Lisa Yan · DataHub</small><span>＋</span></button></div><form onSubmit={addClass}><div className="form-row"><label>Course code<input name="code" required placeholder="e.g. CS 70"/></label><label>Course name<input name="name" required placeholder="Course title"/></label></div><label>Assignments page URL<input name="sourceUrl" type="url" required placeholder="https://…"/></label><div className="secure-note"><span>◇</span><p><strong>Public pages connect instantly.</strong> Courseflow never asks for or stores your CalNet password.</p></div><button className="modal-primary" type="submit">Match source <span>→</span></button></form></section> :
+        <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void fetch('/api/integrations/google/sync', { method:'POST' }).then((response) => setToast(response.ok ? 'Google Calendar synced.' : 'Google Calendar sync failed.')) : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button><button onClick={() => setToast('Notion Calendar connection is on the roadmap.')}><span className="integration-logo black">N</span><div><strong>Notion Calendar</strong><small>Coming next</small></div><span>＋</span></button></div></section>}
+      </div>}
+      {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
+    </main>
+  );
+}

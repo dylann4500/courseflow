@@ -60,3 +60,17 @@ npm run dev
 - `/api/integrations/google/sync` updates Courseflow-managed Calendar events.
 - `/api/integrations/google/disconnect` revokes Google access and deletes the stored credential.
 - `/api/auth/signout` clears the Courseflow session without revoking Calendar access.
+
+## Assignment deadlines in Google Calendar
+
+Homework, labs, and project deadlines sync as single-day all-day entries on their
+Berkeley (`America/Los_Angeles`) due date. The description retains the exact
+deadline and source link. Deadlines other than 11:59 p.m. also show their Pacific
+due time in the event title. Events are marked Free so they do not block availability;
+reminders continue to use the calendar's defaults (now its all-day defaults).
+
+After deploying this update, click **Sync Google Calendar**. Existing Courseflow
+events keep their IDs and are updated in place, including replacing the old
+30-minute time blocks. No OAuth reconnection or database migration is required.
+This change affects direct Google Calendar sync; downloaded/subscribed ICS feeds
+are unchanged.

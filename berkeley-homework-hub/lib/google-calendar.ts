@@ -1,6 +1,7 @@
 import { loadDashboard } from './courseflow';
 import { database } from './database';
 import { siteUrl } from './site-url';
+import { syncGoogleDeadlineEvents } from './google-calendar-events';
 
 type GoogleConfig = { clientId: string; clientSecret: string; encryptionKey: string; siteUrl: string };
 type TokenResponse = { access_token?: string; refresh_token?: string; error?: string; error_description?: string };
@@ -139,11 +140,6 @@ async function accessToken(userId: string) {
   return token.access_token;
 }
 
-async function eventId(assignmentId: string) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(assignmentId)));
-  return `cf${Array.from(digest).map((byte) => byte.toString(16).padStart(2, '0')).join('')}`;
-}
-
 async function googleRequest(path: string, token: string, init?: RequestInit) {
   const response = await fetch(`https://www.googleapis.com/calendar/v3${path}`, {
     ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(init?.headers ?? {}) },
@@ -158,25 +154,7 @@ export async function syncGoogleCalendar(userId: string, suppliedAccessToken?: s
   const data = await loadDashboard(userId);
   const list = await googleRequest('/calendars/primary/events?privateExtendedProperty=courseflow%3D1&maxResults=2500&singleEvents=true&showDeleted=false', token);
   const existing = await list.json() as { items?: GoogleEvent[] };
-  const desired = new Set<string>();
-  for (const assignment of data.assignments.filter((item) => item.status !== 'complete')) {
-    const id = await eventId(assignment.id);
-    desired.add(id);
-    const end = new Date(new Date(assignment.dueAt).getTime() + 30 * 60_000).toISOString();
-    const body = JSON.stringify({
-      id, summary: `${assignment.courseCode} · ${assignment.title}`,
-      description: `Synced by Courseflow\n${assignment.kind}${assignment.sourceUrl ? `\n${assignment.sourceUrl}` : ''}`,
-      start: { dateTime: assignment.dueAt }, end: { dateTime: end },
-      extendedProperties: { private: { courseflow: '1', assignmentId: assignment.id } },
-      reminders: { useDefault: true },
-    });
-    const method = existing.items?.some((item) => item.id === id) ? 'PUT' : 'POST';
-    const path = method === 'PUT' ? `/calendars/primary/events/${id}` : '/calendars/primary/events';
-    await googleRequest(path, token, { method, body });
-  }
-  for (const event of existing.items ?? []) {
-    if (!desired.has(event.id)) await googleRequest(`/calendars/primary/events/${event.id}`, token, { method: 'DELETE' });
-  }
+  await syncGoogleDeadlineEvents(data.assignments, existing.items ?? [], (path, init) => googleRequest(path, token, init));
   await database().prepare('UPDATE google_calendar_connections SET last_synced_at = ?,updated_at = ? WHERE user_id = ?').bind(new Date().toISOString(), new Date().toISOString(), userId).run();
   return googleCalendarStatus(userId);
 }

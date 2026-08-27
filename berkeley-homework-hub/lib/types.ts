@@ -20,6 +20,8 @@ export type AssignmentRecord = {
   title: string;
   kind: string;
   dueAt: string;
+  dueDateOnly?: boolean;
+  dueNote?: string;
   status: string;
   sourceUrl: string | null;
   accent: string;

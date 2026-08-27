@@ -1,41 +1,10 @@
 import type { AssignmentRecord, CourseRecord, DashboardData } from './types';
-import { scrapeCoursePage, type ScrapedAssignment } from './scrapers';
+import { scrapeCoursePage, SourcePendingError, type ScrapedAssignment } from './scrapers';
 import { database } from './database';
+import { FALL_2026_SOURCES, COURSE_CATALOG, catalogBySourceType, matchCatalogSource, normalizeCourseCode } from './course-catalog';
+import { icsDateFields } from './ics-dates';
 
 let schemaReady: Promise<void> | null = null;
-
-export const FALL_2026_SOURCES = {
-  cs61a: {
-    code: 'CS 61A',
-    name: 'Structure and Interpretation of Computer Programs',
-    sourceType: 'cs61a',
-    sourceUrl: 'https://cs61a.org/fa26/',
-    instructor: 'John DeNero · Kay Ousterhout',
-    platform: 'Pensieve + OK',
-    term: 'Fall 2026',
-    accent: 'blue',
-  },
-  math54: {
-    code: 'MATH 54',
-    name: 'Linear Algebra and Differential Equations',
-    sourceType: 'math54_fa26',
-    sourceUrl: 'https://math.berkeley.edu/~kwohm/Homework54-FA26.html',
-    instructor: 'Ko Woon Ohm',
-    platform: 'Gradescope',
-    term: 'Fall 2026',
-    accent: 'gold',
-  },
-  cs61b: {
-    code: 'CS 61B', name: 'Data Structures', sourceType: 'cs61b_fa26',
-    sourceUrl: 'https://fa26.datastructur.es/', instructor: 'Joshua Hug · Manuel Sabin',
-    platform: 'Gradescope + GitHub', term: 'Fall 2026', accent: 'green',
-  },
-  data8: {
-    code: 'DATA 8', name: 'Foundations of Data Science', sourceType: 'data8_fa26',
-    sourceUrl: 'https://data8.org/fa26/', instructor: 'Lisa Yan',
-    platform: 'Pensive + DataHub', term: 'Fall 2026', accent: 'purple',
-  },
-} as const;
 
 const FALL_2026_SNAPSHOT: Record<'cs61a' | 'math54', ScrapedAssignment[]> = {
   cs61a: [
@@ -76,6 +45,8 @@ function ensureSchema() {
       database.prepare('CREATE INDEX IF NOT EXISTS idx_assignments_user_due ON assignments(user_id, due_at)'),
       database.prepare('CREATE INDEX IF NOT EXISTS idx_assignments_course_id ON assignments(course_id)'),
       database.prepare('CREATE INDEX IF NOT EXISTS idx_assignments_open ON assignments(user_id, status)'),
+      database.prepare('ALTER TABLE assignments ADD COLUMN IF NOT EXISTS due_date_only BOOLEAN DEFAULT FALSE NOT NULL'),
+      database.prepare("ALTER TABLE assignments ADD COLUMN IF NOT EXISTS due_note TEXT DEFAULT '' NOT NULL"),
       database.prepare(`CREATE TABLE IF NOT EXISTS integrations (
         id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, provider TEXT NOT NULL,
         status TEXT DEFAULT 'available' NOT NULL, created_at TEXT NOT NULL
@@ -127,9 +98,9 @@ async function reconcileCourseAssignments(userId: string, courseId: string, assi
   await database.batch([
     database.prepare('DELETE FROM assignments WHERE user_id = ? AND course_id = ?').bind(userId, courseId),
     ...validAssignments.map((item) => database.prepare(`INSERT INTO assignments
-      (id,user_id,course_id,title,kind,due_at,status,source_url,updated_at) VALUES (?,?,?,?,?,?,?,?,?)`).bind(
+      (id,user_id,course_id,title,kind,due_at,status,source_url,updated_at,due_date_only,due_note) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(
         `${courseId}-${safeId(item.title)}`, userId, courseId, item.title, item.kind, item.dueAt,
-        statuses.get(item.title.toLowerCase()) ?? 'open', item.sourceUrl, now,
+        statuses.get(item.title.toLowerCase()) ?? 'open', item.sourceUrl, now, item.dueDateOnly ?? false, item.dueNote ?? '',
       )),
   ]);
 }
@@ -138,11 +109,14 @@ async function ensureFall2026Sources(userId: string) {
   await seedCourseRows(userId);
   const database = db();
   const now = new Date().toISOString();
-  await database.batch(Object.values(FALL_2026_SOURCES).map((source) => database.prepare(`UPDATE courses SET
+  const saved = await database.prepare('SELECT source_type AS sourceType,name,source_url AS sourceUrl,instructor,platform,term,accent FROM courses WHERE user_id = ?').bind(userId).all<CourseRecord>();
+  const changed = COURSE_CATALOG.filter((source) => saved.results.some((course) => course.sourceType === source.sourceType
+    && (['name', 'sourceUrl', 'instructor', 'platform', 'term', 'accent'] as const).some((field) => course[field] !== source[field])));
+  await database.batch(changed.map((source) => database.prepare(`UPDATE courses SET
     name = ?, source_type = ?, source_url = ?, instructor = ?, platform = ?, term = ?, accent = ?
-    WHERE user_id = ? AND REPLACE(code, ' ', '') = ?`).bind(
+    WHERE user_id = ? AND source_type = ?`).bind(
       source.name, source.sourceType, source.sourceUrl, source.instructor, source.platform, source.term,
-      source.accent, userId, source.code.replaceAll(' ', ''),
+      source.accent, userId, source.sourceType,
     )));
 
   const markerId = `${safeId(userId)}-fall26-official-sources-v2`;
@@ -166,7 +140,7 @@ export async function loadDashboard(userId: string): Promise<DashboardData> {
     database.prepare(`SELECT id,code,name,source_type AS sourceType,source_url AS sourceUrl,instructor,platform,term,accent,
       sync_status AS syncStatus,last_synced_at AS lastSyncedAt FROM courses WHERE user_id = ? ORDER BY created_at`).bind(userId).all<CourseRecord>(),
     database.prepare(`SELECT a.id,a.course_id AS courseId,c.code AS courseCode,c.name AS courseName,a.title,a.kind,
-      a.due_at AS dueAt,a.status,a.source_url AS sourceUrl,c.accent FROM assignments a
+      a.due_at AS dueAt,a.due_date_only AS dueDateOnly,a.due_note AS dueNote,a.status,a.source_url AS sourceUrl,c.accent FROM assignments a
       JOIN courses c ON c.id = a.course_id WHERE a.user_id = ? ORDER BY a.due_at`).bind(userId).all<AssignmentRecord>(),
   ]);
   const courses = courseResult.results;
@@ -200,25 +174,31 @@ export function previewDashboard(): DashboardData {
   };
 }
 
-export async function addCourse(userId: string, input: { code: string; name: string; sourceUrl: string }) {
+export async function addCourse(userId: string, input: { catalogId?: string; code?: string; name?: string; sourceUrl?: string }) {
   await ensureSchema();
-  const url = new URL(input.sourceUrl);
+  const preset = input.catalogId ? COURSE_CATALOG.find((course) => course.id === input.catalogId) : null;
+  if (input.catalogId && !preset) throw new Error('Choose a class from the current catalog.');
+  if (preset?.availability === 'unconfirmed') throw new Error('This Fall 2026 offering has not been verified.');
+  if (!preset && (!input.code || !input.name || !input.sourceUrl)) throw new Error('Add a course code, name, and source page.');
+  const url = new URL(preset?.sourceUrl ?? input.sourceUrl!);
   if (url.protocol !== 'https:') throw new Error('Course pages must use HTTPS.');
-  const code = input.code.trim().toUpperCase().slice(0, 24);
-  const isCS61A = /cs61a\.org$/i.test(url.hostname);
-  const isMath54 = /math\.berkeley\.edu$/i.test(url.hostname) && /Homework54-FA26\.html$/i.test(url.pathname);
-  const isCS61B = /fa26\.datastructur\.es$/i.test(url.hostname);
-  const isData8 = /data8\.org$/i.test(url.hostname) && /^\/fa26\/?$/i.test(url.pathname);
-  const matched = isCS61A ? FALL_2026_SOURCES.cs61a : isMath54 ? FALL_2026_SOURCES.math54 : isCS61B ? FALL_2026_SOURCES.cs61b : isData8 ? FALL_2026_SOURCES.data8 : null;
+  const rawCode = (preset?.code ?? input.code!).trim().toUpperCase().slice(0, 24);
+  const matched = preset ?? matchCatalogSource(rawCode, url.toString());
+  if (matched?.availability === 'unconfirmed') throw new Error('This Fall 2026 offering has not been verified.');
+  const code = matched?.code ?? rawCode;
+  const existing = await db().prepare('SELECT code FROM courses WHERE user_id = ?').bind(userId).all<{ code: string }>();
+  if (existing.results.some((course) => normalizeCourseCode(course.code) === normalizeCourseCode(code))) {
+    throw new Error('That class is already connected. Remove it first to choose a different lecture section.');
+  }
   const sourceType = matched?.sourceType ?? 'custom';
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   await db().prepare(`INSERT INTO courses
     (id,user_id,code,name,source_type,source_url,instructor,platform,term,accent,sync_status,last_synced_at,created_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
-      id, userId, code, input.name.trim().slice(0, 100), sourceType, url.toString(),
+      id, userId, code, (matched?.name ?? input.name!).trim().slice(0, 100), sourceType, url.toString(),
       matched?.instructor ?? 'Not listed', matched?.platform ?? 'Course website',
-      'Fall 2026', matched?.accent ?? (code.includes('MATH') ? 'gold' : 'blue'), 'ready', null, now,
+      'Fall 2026', matched?.accent ?? (code.includes('MATH') ? 'gold' : 'blue'), matched?.availability === 'reference' ? 'reference' : matched?.availability === 'pending' ? 'pending' : 'ready', null, now,
     ).run();
   return loadDashboard(userId);
 }
@@ -269,13 +249,18 @@ export async function syncUserCourses(userId: string): Promise<DashboardData> {
   const database = db();
   const courseRows = await database.prepare('SELECT id,source_type AS sourceType,source_url AS sourceUrl FROM courses WHERE user_id = ?').bind(userId).all<{ id: string; sourceType: string; sourceUrl: string }>();
   for (const course of courseRows.results) {
+    const source = catalogBySourceType(course.sourceType);
+    if (source?.availability === 'reference' || source?.availability === 'unconfirmed') {
+      await database.prepare("UPDATE courses SET sync_status = 'reference' WHERE id = ? AND user_id = ?").bind(course.id, userId).run();
+      continue;
+    }
     try {
       const scraped = await scrapeCoursePage(course.sourceType, course.sourceUrl);
-      if (!scraped.length) throw new Error('No current assignments found');
+      if (!scraped.length) throw new SourcePendingError('No published assignment deadlines found');
       await reconcileCourseAssignments(userId, course.id, scraped);
-      await database.prepare("UPDATE courses SET sync_status = 'verified', last_synced_at = ? WHERE id = ? AND user_id = ?").bind(new Date().toISOString(), course.id, userId).run();
-    } catch {
-      await database.prepare("UPDATE courses SET sync_status = 'needs_attention' WHERE id = ? AND user_id = ?").bind(course.id, userId).run();
+      await database.prepare('UPDATE courses SET sync_status = ?, last_synced_at = ? WHERE id = ? AND user_id = ?').bind(source?.availability === 'partial' ? 'partial' : 'verified', new Date().toISOString(), course.id, userId).run();
+    } catch (error) {
+      await database.prepare('UPDATE courses SET sync_status = ? WHERE id = ? AND user_id = ?').bind(error instanceof SourcePendingError ? 'pending' : 'needs_attention', course.id, userId).run();
     }
   }
   return loadDashboard(userId);
@@ -286,7 +271,8 @@ export function dashboardToIcs(data: DashboardData) {
   const format = (value: string) => new Date(value).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const events = data.assignments.filter((item) => item.status !== 'complete' && Number.isFinite(new Date(item.dueAt).getTime())).map((item) => [
     'BEGIN:VEVENT', `UID:${item.id}@courseflow`, `DTSTAMP:${format(new Date().toISOString())}`,
-    `DTSTART:${format(item.dueAt)}`, `DTEND:${format(new Date(new Date(item.dueAt).getTime() + 30 * 60_000).toISOString())}`,
+    ...icsDateFields(item),
+    ...(item.dueNote ? [`DESCRIPTION:${escape(item.dueNote)}`] : []),
     `SUMMARY:${escape(`${item.courseCode} · ${item.title}`)}`, `URL:${item.sourceUrl ?? ''}`, 'END:VEVENT',
   ].join('\r\n')).join('\r\n');
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Courseflow//Berkeley Assignments//EN', 'CALSCALE:GREGORIAN', events, 'END:VCALENDAR'].join('\r\n');

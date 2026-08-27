@@ -1,0 +1,86 @@
+'use client';
+
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AVAILABILITY_LABELS, CATALOG_CHECKED_ON, CATALOG_SUBJECTS, normalizeCourseCode, searchCourses, type CatalogCourse } from '../lib/course-catalog';
+import type { CourseRecord } from '../lib/types';
+
+export default function CoursePicker({ courses, onClose, onAdd, onCustomSubmit }: {
+  courses: CourseRecord[];
+  onClose: () => void;
+  onAdd: (course: CatalogCourse) => Promise<void>;
+  onCustomSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+}) {
+  const [query, setQuery] = useState('');
+  const [subject, setSubject] = useState('All');
+  const [feedsOnly, setFeedsOnly] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const dialog = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    search.current?.focus();
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const elements = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), summary, [tabindex="0"]') ?? [])
+        .filter((element) => element.getClientRects().length);
+      const first = elements[0];
+      const last = elements.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener('keydown', trapFocus);
+    return () => { document.removeEventListener('keydown', trapFocus); previous?.focus(); };
+  }, []);
+  const matches = searchCourses(query, subject).filter((course) => !feedsOnly || ['public', 'partial'].includes(course.availability));
+  const add = async (course: CatalogCourse) => {
+    if (pending) return;
+    setPending(course.id);
+    try { await onAdd(course); } finally { setPending(null); }
+  };
+  return <section ref={dialog} className="modal course-picker" role="dialog" aria-modal="true" aria-labelledby="add-title" aria-describedby="catalog-help">
+    <button className="modal-close" onClick={onClose} aria-label="Close class picker">×</button>
+    <p className="section-kicker">FALL 2026 CATALOG</p>
+    <h2 id="add-title">Find your class.</h2>
+    <p className="modal-lede" id="catalog-help">Match your instructor and lecture section. A verified offering does not always have a public homework feed.</p>
+    <label className="catalog-search">Search classes
+      <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS61B, calculus, Paulin, nutrition…" autoComplete="off" />
+    </label>
+    <div className="catalog-filters" role="group" aria-label="Filter classes by subject">
+      {CATALOG_SUBJECTS.map((item) => <button key={item} aria-pressed={subject === item} onClick={() => setSubject(item)}>{item}</button>)}
+    </div>
+    <div className="catalog-options">
+      <label><input type="checkbox" checked={feedsOnly} onChange={(event) => setFeedsOnly(event.target.checked)} /> Public homework feeds only</label>
+      <span aria-live="polite">{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
+    </div>
+    <div className="catalog-results" aria-label="Matching classes">
+      {matches.map((course) => {
+        const connected = courses.find((existing) => normalizeCourseCode(existing.code) === normalizeCourseCode(course.code));
+        const sameSection = connected?.sourceType === course.sourceType;
+        return <article className="catalog-course" key={course.id}>
+          <div className="catalog-course-heading"><span className={`course-badge ${course.accent}`}>{course.subject}</span><div><h3>{course.code} <small>{course.section}</small></h3><p>{course.name}</p></div></div>
+          <p className="catalog-instructor">{course.instructor}</p>
+          <span className={`catalog-status ${course.availability}`}>{AVAILABILITY_LABELS[course.availability]}</span>
+          <p className="catalog-note">{course.note}</p>
+          <small className="catalog-platform">{course.platform}</small>
+          {connected && !sameSection && <p className="catalog-note">Another section is already added. Remove it in Your classes before switching.</p>}
+          <div className="catalog-course-actions">
+            <div><a href={course.evidenceUrl} target="_blank" rel="noreferrer">Verify offering ↗</a>{course.syllabusUrl && <a href={course.syllabusUrl} target="_blank" rel="noreferrer">Syllabus ↗</a>}<a href={course.sourceUrl} target="_blank" rel="noreferrer">{course.availability === 'reference' || course.availability === 'unconfirmed' ? 'Reference' : 'Source'} ↗</a></div>
+            <button disabled={!!pending || !!connected || course.availability === 'unconfirmed'} onClick={() => void add(course)} aria-label={`${connected ? 'Already added' : 'Add'} ${course.code}, ${course.section}, ${course.instructor}`}>
+              {pending === course.id ? 'Adding…' : connected ? sameSection ? 'Added ✓' : 'Class added' : course.availability === 'unconfirmed' ? 'Unavailable' : course.availability === 'reference' ? 'Save link' : course.availability === 'pending' ? 'Track source' : 'Add class ＋'}
+            </button>
+          </div>
+        </article>;
+      })}
+      {!matches.length && <div className="catalog-empty"><strong>No matching classes</strong><p>Try a course number, instructor, or another subject.</p><button onClick={() => { setQuery(''); setSubject('All'); setFeedsOnly(false); }}>Clear filters</button></div>}
+    </div>
+    <p className="catalog-checked">Sources reviewed {CATALOG_CHECKED_ON}. Dates are rechecked when you sync; unavailable feeds never generate placeholder assignments.</p>
+    <details className="catalog-custom"><summary>Can’t find your section? Add a public source</summary>
+      <form onSubmit={async (event) => { event.preventDefault(); if (pending) return; setPending('custom'); try { await onCustomSubmit(event); } finally { setPending(null); } }}>
+        <div className="form-row"><label>Course code<input name="code" required placeholder="e.g. MATH 53" /></label><label>Course name<input name="name" required placeholder="Course title" /></label></div>
+        <label>Assignments page URL<input name="sourceUrl" type="url" required placeholder="https://…" /></label>
+        <div className="secure-note"><span>◇</span><p><strong>Public pages only.</strong> Custom sources are not verified catalog entries. Courseflow never asks for your CalNet password or imports private bCourses pages.</p></div>
+        <button className="modal-primary" disabled={!!pending} type="submit">{pending === 'custom' ? 'Adding…' : 'Add public source →'}</button>
+      </form>
+    </details>
+  </section>;
+}

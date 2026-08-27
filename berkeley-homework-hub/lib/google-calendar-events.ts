@@ -2,7 +2,7 @@ import type { AssignmentRecord } from './types';
 
 const DEADLINE_TIME_ZONE = 'America/Los_Angeles';
 
-type CalendarAssignment = Pick<AssignmentRecord, 'id' | 'courseCode' | 'title' | 'kind' | 'dueAt' | 'sourceUrl' | 'status'>;
+type CalendarAssignment = Pick<AssignmentRecord, 'id' | 'courseCode' | 'title' | 'kind' | 'dueAt' | 'dueDateOnly' | 'dueNote' | 'sourceUrl' | 'status'>;
 type CalendarWrite = (path: string, init: { method: 'POST' | 'PUT' | 'DELETE'; body?: string }) => Promise<unknown>;
 
 export async function buildGoogleDeadlineEvent(assignment: CalendarAssignment) {
@@ -36,11 +36,12 @@ export async function buildGoogleDeadlineEvent(assignment: CalendarAssignment) {
 
   return {
     id,
-    summary: `${endOfDay ? 'Due' : `Due ${dueTime} PT`}: ${assignment.courseCode} · ${assignment.title}`,
+    summary: `${endOfDay || assignment.dueDateOnly ? 'Due' : `Due ${dueTime} PT`}: ${assignment.courseCode} · ${assignment.title}`,
     description: [
-      `Deadline: ${dateLabel} at ${dueTime} Pacific (${DEADLINE_TIME_ZONE}).`,
+      assignment.dueDateOnly ? `Due date: ${dateLabel} (Berkeley). Exact time is not specified by this feed.` : `Deadline: ${dateLabel} at ${dueTime} Pacific (${DEADLINE_TIME_ZONE}).`,
       'This all-day entry marks the due date, not scheduled work time.',
-      `Exact deadline: ${assignment.dueAt}`,
+      ...(assignment.dueDateOnly ? [] : [`Exact deadline: ${assignment.dueAt}`]),
+      ...(assignment.dueNote ? [assignment.dueNote] : []),
       'Synced by Courseflow',
       assignment.kind,
       ...(assignment.sourceUrl ? [assignment.sourceUrl] : []),

@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types';
+import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCourse } from '../lib/course-catalog';
+import CoursePicker from './course-picker';
 
 type Props = {
   initialData: DashboardData;
@@ -100,9 +102,11 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
     try {
       const response = await fetch('/api/sync', { method: 'POST' });
       if (!response.ok) throw new Error('Sync paused');
-      setData(await response.json());
+      const updated: DashboardData = await response.json();
+      setData(updated);
       const googleResponse = googleConnected ? await fetch('/api/integrations/google/sync', { method: 'POST' }) : null;
-      if (!quiet) setToast(googleResponse && !googleResponse.ok ? 'Classes synced, but Google Calendar needs to reconnect.' : 'Course pages and calendar synced successfully.');
+      const limited = updated.courses.filter((course) => course.syncStatus !== 'verified').length;
+      if (!quiet) setToast(googleResponse && !googleResponse.ok ? 'Classes checked, but Google Calendar needs to reconnect.' : limited ? `Sources checked. ${limited} class(es) have partial, pending, or unavailable feeds; review Your classes.` : 'Course pages synced successfully.');
     } catch {
       if (!quiet) setToast('One source needs attention. Your saved assignments are still here.');
     } finally {
@@ -156,6 +160,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
     const matchesStatus = showCompleted || item.status !== 'complete';
     return matchesQuery && matchesCourse && matchesStatus;
   });
+  const hasLimitedSources = data.courses.some((course) => (courseFilter === 'all' || courseFilter === course.id) && course.syncStatus !== 'verified');
   const referenceNow = new Date(currentTime).getTime();
   const dueThisWeek = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 7 * 86_400_000).length;
   const dueSoon = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 24 * 60 * 60_000).length;
@@ -195,14 +200,16 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       return;
     }
     const form = new FormData(event.currentTarget);
-    const response = await fetch('/api/courses', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: form.get('code'), name: form.get('name'), sourceUrl: form.get('sourceUrl') }),
-    });
-    const result = await response.json();
-    if (response.ok) {
-      setData(result); setModal(null); setToast('Class connected. Syncing its assignment page next.'); void syncNow(true);
-    } else setToast(result.error ?? 'Could not connect that class.');
+    try {
+      const response = await fetch('/api/courses', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: form.get('code'), name: form.get('name'), sourceUrl: form.get('sourceUrl') }),
+      });
+      const result = await response.json();
+      if (response.ok) {
+        setData(result); setModal(null); setToast('Class connected. Syncing its assignment page next.'); void syncNow(true);
+      } else setToast(result.error ?? 'Could not connect that class.');
+    } catch { setToast('Could not reach Courseflow. Please try adding the class again.'); }
   };
 
   const exportCalendar = () => {
@@ -227,12 +234,17 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
     else setToast('Could not disconnect Google Calendar.');
   };
 
-  const addKnownClass = async (preset: { code: string; name: string; sourceUrl: string }) => {
+  const addKnownClass = async (preset: CatalogCourse) => {
     if (!signedIn) { setModal(null); setToast('Sign in to connect and securely save a class.'); return; }
-    const response = await fetch('/api/courses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(preset) });
-    const result = await response.json();
-    if (response.ok) { setData(result); setModal(null); setToast(`${preset.code} connected from its official Fall 2026 page.`); void syncNow(true); }
-    else setToast(result.error?.includes('UNIQUE') ? `${preset.code} is already connected.` : (result.error ?? 'Could not connect that class.'));
+    try {
+      const response = await fetch('/api/courses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ catalogId: preset.id }) });
+      const result = await response.json();
+      if (response.ok) {
+        setData(result); setModal(null);
+        setToast(preset.availability === 'reference' ? `${preset.code} reference saved. Homework sync is not available for this section.` : preset.availability === 'pending' ? `${preset.code} added. Waiting for published homework deadlines.` : `${preset.code} added. Checking its public homework source.`);
+        if (preset.availability !== 'reference') void syncNow(true);
+      } else setToast(result.error ?? 'Could not connect that class.');
+    } catch { setToast('Could not reach Courseflow. Please try adding the class again.'); }
   };
 
   const removeClass = async (course: CourseRecord) => {
@@ -280,13 +292,13 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
         </header>
 
         <div className="content">
-          <div className="eyebrow"><span className={`live-dot ${data.courses.some((course) => course.syncStatus === 'needs_attention') ? 'warn' : ''}`}/>{syncing ? 'CHECKING FALL 2026 SOURCES' : 'FALL 2026 SOURCES VERIFIED'}</div>
+          <div className="eyebrow"><span className={`live-dot ${data.courses.some((course) => course.syncStatus !== 'verified') ? 'warn' : ''}`}/>{syncing ? 'CHECKING FALL 2026 SOURCES' : 'FALL 2026 COURSEWORK'}</div>
           <h1>Good {zonedParts(currentTime).hour < 12 ? 'morning' : zonedParts(currentTime).hour < 18 ? 'afternoon' : 'evening'}, {firstName}.</h1>
           <p className="lede">Here’s what’s happening with your coursework.</p>
 
           <aside className="term-banner">
             <span className="term-check">✓</span>
-            <div><strong>Official Fall 2026 course sources</strong><small>CS 61A · Math 54 · CS 61B · Data 8</small></div>
+            <div><strong>Find your Fall 2026 class</strong><small>{new Set(COURSE_CATALOG.map((course) => course.code)).size} courses reviewed · search by course, instructor, or subject</small></div>
             <a href="#courses">Review sources <span>→</span></a>
           </aside>
 
@@ -312,25 +324,28 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
                 <article className={`assignment ${assignment.status === 'complete' ? 'complete' : ''}`} key={assignment.id}>
                   <button className={`check ${assignment.status === 'complete' ? 'checked' : ''}`} aria-label={`${assignment.status === 'complete' ? 'Reopen' : 'Complete'} ${assignment.title}`} onClick={() => void toggleAssignment(assignment)}>{assignment.status === 'complete' ? '✓' : ''}</button>
                   <span className={`course-badge ${assignment.accent}`}>{assignment.courseCode.replace(/[^0-9A-Z]/g, '').slice(-3)}</span>
-                  <div className="assignment-copy"><span>{assignment.courseCode} · FALL 2026</span><h3>{assignment.title}</h3><p>{assignment.kind} · {data.courses.find((course) => course.id === assignment.courseId)?.platform ?? 'Official course page'}</p></div>
-                  <div className={`due ${dueLabel(assignment.dueAt, currentTime) === 'Today' ? 'urgent' : ''}`}><span>{dueLabel(assignment.dueAt, currentTime)}</span><strong>{dueTime(assignment.dueAt)}</strong></div>
+                  <div className="assignment-copy"><span>{assignment.courseCode} · FALL 2026</span><h3>{assignment.title}</h3><p>{assignment.kind} · {data.courses.find((course) => course.id === assignment.courseId)?.platform ?? 'Official course page'}</p>{assignment.dueNote && <p className="deadline-note">{assignment.dueNote}</p>}</div>
+                  <div className={`due ${dueLabel(assignment.dueAt, currentTime) === 'Today' ? 'urgent' : ''}`}><span>{dueLabel(assignment.dueAt, currentTime)}</span><strong>{assignment.dueDateOnly ? 'See deadline note' : dueTime(assignment.dueAt)}</strong></div>
                   {assignment.sourceUrl ? <a className="more" href={assignment.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${assignment.title} source`}>↗</a> : null}
                 </article>
-              )) : <div className="empty-state"><span>✓</span><strong>You’re all caught up.</strong><p>Try another course or clear your search.</p></div>}
+              )) : <div className="empty-state"><span>{hasLimitedSources ? '◇' : '✓'}</span><strong>{hasLimitedSources ? 'No matching imported assignments.' : 'You’re all caught up.'}</strong><p>{hasLimitedSources ? 'Some class feeds are partial or unavailable. Check Your classes and the official sources.' : 'Try another course or clear your search.'}</p></div>}
             </div>
           </section>
 
           <section className="sources-section" id="courses">
             <div className="section-heading"><div><span className="section-kicker">CONNECTED SOURCES</span><h2>Your classes</h2></div><button onClick={() => setModal('add')}>Add another <span>→</span></button></div>
             <div className="source-grid">
-              {data.courses.map((course) => <article className="source-card" key={course.id}><span className={`course-badge ${course.accent}`}>{course.code.replace(/[^0-9A-Z]/g, '').slice(-3)}</span><div><strong>{course.code}<em>VERIFIED</em></strong><span>{course.instructor} · {course.term}</span><small><i className={course.syncStatus === 'needs_attention' ? 'status-warn' : ''}/> {course.syncStatus === 'needs_attention' ? 'Check source page' : `Synced ${relativeSync(course.lastSyncedAt, currentTime)}`}<b>{course.platform}</b></small></div><div className="source-actions"><a href={course.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open official Fall 2026 source page for ${course.code}`}>↗</a><button onClick={() => void removeClass(course)} aria-label={`Remove ${course.code}`}>×</button></div></article>)}
+              {data.courses.map((course) => {
+                const catalog = catalogBySourceType(course.sourceType);
+                return <article className="source-card" key={course.id}><span className={`course-badge ${course.accent}`}>{course.code.replace(/[^0-9A-Z]/g, '').slice(-3)}</span><div><strong>{course.code}<em className={course.syncStatus !== 'verified' ? 'source-limited' : ''}>{course.syncStatus === 'verified' ? 'SYNCED' : course.syncStatus === 'partial' ? 'PARTIAL' : course.syncStatus === 'reference' ? 'LINK ONLY' : course.syncStatus === 'pending' ? 'PENDING' : 'CHECK SOURCE'}</em></strong><span>{course.instructor} · {course.term}{catalog ? ` · ${catalog.section}` : ''}</span><small><i className={course.syncStatus !== 'verified' ? 'status-warn' : ''}/> {courseSyncLabel(course.syncStatus)}{course.lastSyncedAt ? ` · ${relativeSync(course.lastSyncedAt, currentTime)}` : ''}<b>{course.platform}</b></small>{catalog && <p className="source-note">{catalog.note}</p>}</div><div className="source-actions"><a href={course.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open source page for ${course.code}`}>↗</a><button onClick={() => void removeClass(course)} aria-label={`Remove ${course.code}`}>×</button></div></article>;
+              })}
             </div>
           </section>
         </div>
       </section>
 
       {modal && <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
-        {modal === 'add' ? <section className="modal" role="dialog" aria-modal="true" aria-labelledby="add-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">＋</span><p className="section-kicker">FALL 2026 CATALOG</p><h2 id="add-title">Add a class</h2><p className="modal-lede">Choose a verified public source, or paste another instructor’s assignment page.</p><div className="catalog-grid"><button onClick={() => void addKnownClass({ code:'CS 61B', name:'Data Structures', sourceUrl:'https://fa26.datastructur.es/' })}><strong>CS 61B</strong><small>Hug & Sabin · Gradescope</small><span>＋</span></button><button onClick={() => void addKnownClass({ code:'DATA 8', name:'Foundations of Data Science', sourceUrl:'https://data8.org/fa26/' })}><strong>DATA 8</strong><small>Lisa Yan · DataHub</small><span>＋</span></button></div><form onSubmit={addClass}><div className="form-row"><label>Course code<input name="code" required placeholder="e.g. CS 70"/></label><label>Course name<input name="name" required placeholder="Course title"/></label></div><label>Assignments page URL<input name="sourceUrl" type="url" required placeholder="https://…"/></label><div className="secure-note"><span>◇</span><p><strong>Public pages connect instantly.</strong> Courseflow never asks for or stores your CalNet password.</p></div><button className="modal-primary" type="submit">Match source <span>→</span></button></form></section> :
+        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onCustomSubmit={addClass} /> :
         <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void fetch('/api/integrations/google/sync', { method:'POST' }).then((response) => setToast(response.ok ? 'Google Calendar synced.' : 'Google Calendar sync failed.')) : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button></div></section>}
       </div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}

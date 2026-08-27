@@ -3,6 +3,7 @@ import { scrapeCoursePage, SourcePendingError, type ScrapedAssignment } from './
 import { database } from './database';
 import { FALL_2026_SOURCES, COURSE_CATALOG, catalogBySourceType, matchCatalogSource, normalizeCourseCode } from './course-catalog';
 import { icsDateFields } from './ics-dates';
+import { createBcoursesService } from './bcourses-store';
 
 let schemaReady: Promise<void> | null = null;
 
@@ -22,7 +23,7 @@ const FALL_2026_SNAPSHOT: Record<'cs61a' | 'math54', ScrapedAssignment[]> = {
 
 const db = database;
 
-function ensureSchema() {
+export function ensureSchema() {
   if (schemaReady) return schemaReady;
   const database = db();
   schemaReady = (async () => {
@@ -144,7 +145,8 @@ export async function loadDashboard(userId: string): Promise<DashboardData> {
       JOIN courses c ON c.id = a.course_id WHERE a.user_id = ? ORDER BY a.due_at`).bind(userId).all<AssignmentRecord>(),
   ]);
   const courses = courseResult.results;
-  const assignments = assignmentResult.results.filter((assignment) => Number.isFinite(new Date(assignment.dueAt).getTime()));
+  const assignments = assignmentResult.results.filter((assignment) => Number.isFinite(new Date(assignment.dueAt).getTime()))
+    .sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
   const invalidAssignmentIds = assignmentResult.results.filter((assignment) => !Number.isFinite(new Date(assignment.dueAt).getTime())).map((assignment) => assignment.id);
   if (invalidAssignmentIds.length) {
     await database.batch(invalidAssignmentIds.map((id) => database.prepare('DELETE FROM assignments WHERE id = ? AND user_id = ?').bind(id, userId)));
@@ -181,6 +183,7 @@ export async function addCourse(userId: string, input: { catalogId?: string; cod
   if (preset?.availability === 'unconfirmed') throw new Error('This Fall 2026 offering has not been verified.');
   if (!preset && (!input.code || !input.name || !input.sourceUrl)) throw new Error('Add a course code, name, and source page.');
   const url = new URL(preset?.sourceUrl ?? input.sourceUrl!);
+  if (url.hostname === 'bcourses.berkeley.edu' && url.pathname.startsWith('/feeds/')) throw new Error('Use Import from bCourses to securely connect a private feed. Do not add it as a public source.');
   if (url.protocol !== 'https:') throw new Error('Course pages must use HTTPS.');
   const rawCode = (preset?.code ?? input.code!).trim().toUpperCase().slice(0, 24);
   const matched = preset ?? matchCatalogSource(rawCode, url.toString());
@@ -247,8 +250,13 @@ export async function syncUserCourses(userId: string): Promise<DashboardData> {
   await ensureSchema();
   await ensureFall2026Sources(userId);
   const database = db();
+  // Fetch the personal feed once, not once per imported course. Its failure must
+  // not block public sources or erase the student's last successful import.
+  try { await createBcoursesService(database, process.env.GOOGLE_TOKEN_ENCRYPTION_KEY ?? '').sync(userId); }
+  catch { /* The private integration records a safe, user-visible error. */ }
   const courseRows = await database.prepare('SELECT id,source_type AS sourceType,source_url AS sourceUrl FROM courses WHERE user_id = ?').bind(userId).all<{ id: string; sourceType: string; sourceUrl: string }>();
   for (const course of courseRows.results) {
+    if (course.sourceType === 'bcourses') continue;
     const source = catalogBySourceType(course.sourceType);
     if (source?.availability === 'reference' || source?.availability === 'unconfirmed') {
       await database.prepare("UPDATE courses SET sync_status = 'reference' WHERE id = ? AND user_id = ?").bind(course.id, userId).run();

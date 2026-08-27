@@ -22,8 +22,12 @@ class PreparedQuery {
       .replace(/\bAS\s+([a-z][a-z0-9]*[A-Z][a-zA-Z0-9]*)\b/g, 'AS "$1"');
   }
 
+  queryResult() {
+    return this.query.query(this.postgresStatement(), this.parameters);
+  }
+
   async rows<T>() {
-    return this.query.query(this.postgresStatement(), this.parameters) as Promise<T[]>;
+    return this.queryResult() as Promise<T[]>;
   }
 
   async first<T>(): Promise<T | null> {
@@ -55,6 +59,11 @@ class CourseflowDatabase {
     const results = [];
     for (const statement of statements) results.push(await statement.rows());
     return results;
+  }
+
+  // Use a real transaction for imports: never leave half-reconciled assignments behind.
+  async transaction(statements: PreparedQuery[]) {
+    return this.query.transaction(statements.map(statement => statement.queryResult()));
   }
 }
 

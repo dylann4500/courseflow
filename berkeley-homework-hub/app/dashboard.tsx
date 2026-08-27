@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types';
 import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCourse } from '../lib/course-catalog';
 import CoursePicker from './course-picker';
+import BcoursesConnection from './bcourses-connection';
 
 type Props = {
   initialData: DashboardData;
@@ -84,7 +85,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
   const [query, setQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
   const [showCompleted, setShowCompleted] = useState(false);
-  const [modal, setModal] = useState<'add' | 'sync' | null>(null);
+  const [modal, setModal] = useState<'add' | 'sync' | 'bcourses' | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [connectingCalendar, setConnectingCalendar] = useState(false);
@@ -102,11 +103,10 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
     try {
       const response = await fetch('/api/sync', { method: 'POST' });
       if (!response.ok) throw new Error('Sync paused');
-      const updated: DashboardData = await response.json();
+      const updated: DashboardData & { googleSync?: string } = await response.json();
       setData(updated);
-      const googleResponse = googleConnected ? await fetch('/api/integrations/google/sync', { method: 'POST' }) : null;
       const limited = updated.courses.filter((course) => course.syncStatus !== 'verified').length;
-      if (!quiet) setToast(googleResponse && !googleResponse.ok ? 'Classes checked, but Google Calendar needs to reconnect.' : limited ? `Sources checked. ${limited} class(es) have partial, pending, or unavailable feeds; review Your classes.` : 'Course pages synced successfully.');
+      if (!quiet) setToast(updated.googleSync === 'failed' ? 'Classes checked, but Google Calendar did not finish. Retry Sync Google Calendar.' : limited ? `Sources checked. ${limited} class(es) have partial, pending, or unavailable feeds; review Your classes.` : 'Course sources synced successfully.');
     } catch {
       if (!quiet) setToast('One source needs attention. Your saved assignments are still here.');
     } finally {
@@ -345,8 +345,8 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       </section>
 
       {modal && <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
-        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onCustomSubmit={addClass} /> :
-        <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void fetch('/api/integrations/google/sync', { method:'POST' }).then((response) => setToast(response.ok ? 'Google Calendar synced.' : 'Google Calendar sync failed.')) : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button></div></section>}
+        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onCustomSubmit={addClass} onBcourses={() => setModal('bcourses')} /> : modal === 'bcourses' ? <BcoursesConnection courses={data.courses} signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} onUpdate={(updated, message) => { setData(updated); setCourseFilter('all'); setToast(message); }} /> :
+        <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => setModal('bcourses')}><span className="integration-logo blue">bC</span><div><strong>Connect / manage bCourses</strong><small>Import private assignment deadlines from your calendar feed</small></div><span>→</span></button><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void fetch('/api/integrations/google/sync', { method:'POST' }).then((response) => setToast(response.ok ? 'Google Calendar synced.' : 'Google Calendar sync failed.')) : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button></div></section>}
       </div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
     </main>

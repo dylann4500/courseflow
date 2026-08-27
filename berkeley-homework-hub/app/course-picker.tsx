@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AVAILABILITY_LABELS, CATALOG_CHECKED_ON, CATALOG_SUBJECTS, normalizeCourseCode, searchCourses, type CatalogCourse } from '../lib/course-catalog';
 import type { CourseRecord } from '../lib/types';
 
-export default function CoursePicker({ courses, onClose, onAdd, onCustomSubmit }: {
+export default function CoursePicker({ courses, onClose, onAdd, onCustomSubmit, onBcourses }: {
   courses: CourseRecord[];
   onClose: () => void;
   onAdd: (course: CatalogCourse) => Promise<void>;
   onCustomSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  onBcourses: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [subject, setSubject] = useState('All');
@@ -42,6 +43,7 @@ export default function CoursePicker({ courses, onClose, onAdd, onCustomSubmit }
     <p className="section-kicker">FALL 2026 CATALOG</p>
     <h2 id="add-title">Find your class.</h2>
     <p className="modal-lede" id="catalog-help">Match your instructor and lecture section. A verified offering does not always have a public homework feed.</p>
+    <button className="bcourses-entry" onClick={onBcourses}><strong>Import from bCourses <span>→</span></strong><small>Connect your personal calendar feed for essays, readings, quizzes, and more.</small></button>
     <label className="catalog-search">Search classes
       <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS61B, calculus, Paulin, nutrition…" autoComplete="off" />
     </label>

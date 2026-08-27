@@ -118,3 +118,26 @@ test('invalid deadlines and calendar write failures reject instead of reporting 
     throw new Error('Google Calendar returned 403.');
   }), /403/);
 });
+
+test('large imports limit concurrent Google writes and finish creates before pruning', async () => {
+  let active = 0;
+  let peak = 0;
+  let created = 0;
+  const assignments = Array.from({ length: 13 }, (_, index) => ({ ...assignment, id: `large-${index}` }));
+  await syncGoogleDeadlineEvents(assignments, [{ id: 'obsolete' }], async (_path, { method }) => {
+    if (method === 'DELETE') { assert.equal(active, 0); assert.equal(created, 13); return; }
+    active++; peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    active--; created++;
+  });
+  assert.ok(peak > 1 && peak <= 5);
+});
+
+test('a failed batch never prunes existing Google events', async () => {
+  let deletions = 0;
+  await assert.rejects(syncGoogleDeadlineEvents([assignment], [{ id: 'saved-event' }], async (_path, { method }) => {
+    if (method === 'DELETE') deletions++;
+    else throw new Error('temporary failure');
+  }));
+  assert.equal(deletions, 0);
+});

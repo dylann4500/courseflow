@@ -61,13 +61,19 @@ export async function syncGoogleDeadlineEvents(
 ) {
   const existingIds = new Set(existing.map((event) => event.id));
   const desired = new Set<string>();
-  for (const assignment of assignments.filter((item) => item.status !== 'complete')) {
+  const pending = assignments.filter((item) => item.status !== 'complete');
+  const update = async (assignment: CalendarAssignment) => {
     const event = await buildGoogleDeadlineEvent(assignment);
     desired.add(event.id);
     const method = existingIds.has(event.id) ? 'PUT' : 'POST';
     const path = method === 'PUT' ? `/calendars/primary/events/${event.id}` : '/calendars/primary/events';
     // PUT replaces the old timed start/end instead of merging date and dateTime fields.
     await write(path, { method, body: JSON.stringify(event) });
+  };
+  // Personal Canvas feeds can contain hundreds of assignments. Bound concurrency
+  // rather than serializing every Google round trip or flooding the API.
+  for (let index = 0; index < pending.length; index += 5) {
+    await Promise.all(pending.slice(index, index + 5).map(update));
   }
   for (const event of existing) {
     if (!desired.has(event.id)) await write(`/calendars/primary/events/${event.id}`, { method: 'DELETE' });

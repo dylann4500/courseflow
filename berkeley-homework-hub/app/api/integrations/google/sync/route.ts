@@ -2,6 +2,7 @@ import { getChatGPTUser } from '../../../../chatgpt-auth';
 import { syncGoogleCalendar } from '../../../../../lib/google-calendar';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function POST() {
   const user = await getChatGPTUser();

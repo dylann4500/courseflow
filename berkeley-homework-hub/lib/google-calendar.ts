@@ -144,6 +144,13 @@ async function googleRequest(path: string, token: string, init?: RequestInit) {
   const response = await fetch(`https://www.googleapis.com/calendar/v3${path}`, {
     ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(init?.headers ?? {}) },
   });
+  // Concurrent syncs use the same deterministic event ID. Recover an insert race
+  // by replacing that one managed event, never by creating another ID.
+  if (response.status === 409 && init?.method === 'POST' && typeof init.body === 'string') {
+    const event = JSON.parse(init.body) as { id?: string };
+    if (event.id && /^cf[a-f0-9]{64}$/.test(event.id)) return googleRequest(`/calendars/primary/events/${event.id}`, token, { ...init, method: 'PUT' });
+  }
+  if (init?.method === 'DELETE' && [404, 410].includes(response.status)) return response;
   if (!response.ok) throw new Error(`Google Calendar returned ${response.status}.`);
   return response;
 }
@@ -152,11 +159,26 @@ export async function syncGoogleCalendar(userId: string, suppliedAccessToken?: s
   await ensureGoogleSchema();
   const token = suppliedAccessToken ?? await accessToken(userId);
   const data = await loadDashboard(userId);
-  const list = await googleRequest('/calendars/primary/events?privateExtendedProperty=courseflow%3D1&maxResults=2500&singleEvents=true&showDeleted=false', token);
-  const existing = await list.json() as { items?: GoogleEvent[] };
-  await syncGoogleDeadlineEvents(data.assignments, existing.items ?? [], (path, init) => googleRequest(path, token, init));
+  const existing: GoogleEvent[] = [];
+  let nextPageToken: string | undefined;
+  do {
+    const path = '/calendars/primary/events?privateExtendedProperty=courseflow%3D1&maxResults=2500&singleEvents=true&showDeleted=false';
+    const list = await googleRequest(path + (nextPageToken ? `&pageToken=${encodeURIComponent(nextPageToken)}` : ''), token);
+    const page = await list.json() as { items?: GoogleEvent[]; nextPageToken?: string };
+    existing.push(...page.items ?? []);
+    nextPageToken = page.nextPageToken;
+  } while (nextPageToken);
+  await syncGoogleDeadlineEvents(data.assignments, existing, (path, init) => googleRequest(path, token, init));
   await database().prepare('UPDATE google_calendar_connections SET last_synced_at = ?,updated_at = ? WHERE user_id = ?').bind(new Date().toISOString(), new Date().toISOString(), userId).run();
   return googleCalendarStatus(userId);
+}
+
+export async function syncConnectedGoogleCalendar(userId: string): Promise<'synced' | 'not_connected' | 'failed'> {
+  try {
+    if (!(await googleCalendarStatus(userId)).connected) return 'not_connected';
+    await syncGoogleCalendar(userId);
+    return 'synced';
+  } catch { return 'failed'; }
 }
 
 export async function disconnectGoogleCalendar(userId: string) {

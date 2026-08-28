@@ -4,12 +4,19 @@ type Identity = { userId: string; fullName: string | null; email: string };
 type DB = ReturnType<typeof database>;
 const schemas = new WeakMap<DB, Promise<void>>();
 
+export function validateDisplayName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 60 || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error('Use a name of 1–60 characters.');
+  }
+  return value.trim();
+}
+
 export function validateOnboardingUpdate(value: unknown): { name: string; step: number; complete: boolean } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Enter your name and choose a setup step.');
   const item = value as Record<string, unknown>;
-  if (typeof item.name !== 'string' || !item.name.trim() || item.name.trim().length > 60 || /[\u0000-\u001f\u007f]/.test(item.name)
-    || !Number.isInteger(item.step) || Number(item.step) < 0 || Number(item.step) > 3 || typeof item.complete !== 'boolean') throw new Error('Use a name of 1–60 characters and a valid setup step.');
-  return { name: item.name.trim(), step: Number(item.step), complete: item.complete };
+  const name = validateDisplayName(item.name);
+  if (!Number.isInteger(item.step) || Number(item.step) < 0 || Number(item.step) > 3 || typeof item.complete !== 'boolean') throw new Error('Use a name of 1–60 characters and a valid setup step.');
+  return { name, step: Number(item.step), complete: item.complete };
 }
 export function createOnboardingStore(db: DB) {
   async function ensure() {
@@ -39,5 +46,13 @@ export function createOnboardingStore(db: DB) {
     if (!row) throw new Error('Sign in again to start setup.');
     return row;
   }
-  return { get, getOrCreate, save };
+  async function updateName(userId: string, value: unknown) {
+    const name = validateDisplayName(value);
+    await ensure();
+    const row = await db.prepare(`UPDATE user_profiles SET name=?,updated_at=NOW()
+      WHERE user_id=? RETURNING name,onboarding_step AS step,onboarding_completed_at AS completedAt`).bind(name, userId).first<OnboardingProfile>();
+    if (!row) throw new Error('Sign in again to update your profile.');
+    return row;
+  }
+  return { get, getOrCreate, save, updateName };
 }

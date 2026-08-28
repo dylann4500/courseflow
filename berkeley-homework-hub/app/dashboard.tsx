@@ -295,11 +295,11 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
         <div className="sidebar-spacer" />
         <nav aria-label="Account navigation">
           <button className="nav-item nav-button" onClick={() => setModal('sync')}><Icon>↻</Icon>Sync & integrations</button>
-          <Link className="nav-item" href={signedIn ? '/?setup=1' : '/'}><Icon>⚙</Icon>{signedIn ? 'Setup & profile' : 'Back to welcome'}</Link>
+          <Link className="nav-item" href={signedIn ? '/settings' : '/'}><Icon>⚙</Icon>{signedIn ? 'Settings' : 'Back to welcome'}</Link>
           {signedIn && <a className="nav-item" href="/api/auth/signout"><Icon>↪</Icon>Sign out</a>}
         </nav>
         {signedIn ? (
-          <Link className="profile-chip" href="/?setup=1" aria-label="Edit your profile or replay setup">
+          <Link className="profile-chip" href="/settings" aria-label="Open settings">
             <div className="avatar">{initials(displayName)}</div><div><strong>{displayName}</strong><span>{email}</span></div><span className="profile-more">•••</span>
           </Link>
         ) : (

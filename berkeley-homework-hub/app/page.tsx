@@ -21,7 +21,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   if (user && profile && (!profile.completedAt || params.setup === '1')) {
     const calendar = await googleCalendarStatus(user.userId);
     return <Onboarding profile={profile} email={user.email} initialData={data}
-      initialStep={params.setup === '1' ? params.step === '2' ? 2 : 0 : profile.step}
+      initialStep={params.setup === '1' ? params.step === '1' ? 1 : params.step === '2' ? 2 : params.step === '3' ? 3 : 0 : profile.step}
       calendar={calendar} authError={googleAuthMessage(googleResult)} justConnected={googleResult === 'connected'} />;
   }
   const displayName = profile?.name ?? user?.fullName ?? user?.email.split('@')[0] ?? 'Demo Student';

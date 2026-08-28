@@ -1,11 +1,13 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types';
 import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCourse } from '../lib/course-catalog';
 import CoursePicker from './course-picker';
 import BcoursesConnection from './bcourses-connection';
 import SyncUpdates from './sync-updates';
+import AssignmentCalendar from './assignment-calendar';
+import UiIcon from './ui-icon';
 import Link from 'next/link';
 
 type Props = {
@@ -15,6 +17,7 @@ type Props = {
   signedIn: boolean;
   signInPath: string;
   currentTime: string;
+  initialPanel?: 'sync' | null;
 };
 
 const BERKELEY_TIME_ZONE = 'America/Los_Angeles';
@@ -25,11 +28,6 @@ function zonedParts(value: string | Date) {
   }).formatToParts(new Date(value));
   const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? 0);
   return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour') };
-}
-
-function dateKey(value: string | Date) {
-  const { year, month, day } = zonedParts(value);
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 function initials(name: string) {
@@ -61,17 +59,6 @@ function relativeSync(value: string | null, currentTime: string) {
   return new Date(value).toLocaleTimeString('en-US', { timeZone: BERKELEY_TIME_ZONE, hour: 'numeric', minute: '2-digit' });
 }
 
-function startOfWeek(currentTime: string) {
-  const { year, month, day } = zonedParts(currentTime);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-  return date;
-}
-
-function Icon({ children }: { children: React.ReactNode }) {
-  return <span className="nav-icon" aria-hidden="true">{children}</span>;
-}
-
 function buildPreviewCalendar(data: DashboardData) {
   const escape = (value: string) => value.replace(/[\\;,]/g, (match) => `\\${match}`);
   const format = (value: string) => new Date(value).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
@@ -82,12 +69,12 @@ function buildPreviewCalendar(data: DashboardData) {
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Courseflow//EN', events, 'END:VCALENDAR'].join('\r\n');
 }
 
-export default function Dashboard({ initialData, displayName, email, signedIn, signInPath, currentTime }: Props) {
+export default function Dashboard({ initialData, displayName, email, signedIn, signInPath, currentTime, initialPanel = null }: Props) {
   const [data, setData] = useState(initialData);
   const [query, setQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
   const [showCompleted, setShowCompleted] = useState(false);
-  const [modal, setModal] = useState<'add' | 'sync' | 'bcourses' | null>(null);
+  const [modal, setModal] = useState<'add' | 'sync' | 'bcourses' | null>(initialPanel);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [connectingCalendar, setConnectingCalendar] = useState(false);
@@ -187,18 +174,6 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
   const dueThisWeek = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 7 * 86_400_000).length;
   const dueSoon = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 24 * 60 * 60_000).length;
 
-  const week = useMemo(() => {
-    const monday = startOfWeek(currentTime);
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = new Date(monday);
-      date.setUTCDate(monday.getUTCDate() + index);
-      const count = openAssignments.filter((item) => {
-        return dateKey(item.dueAt) === date.toISOString().slice(0, 10);
-      }).length;
-      return { date, count, today: date.toISOString().slice(0, 10) === dateKey(currentTime) };
-    });
-  }, [data.assignments, currentTime]);
-
   const toggleAssignment = async (assignment: AssignmentRecord) => {
     const status = assignment.status === 'complete' ? 'open' : 'complete';
     setData((current) => ({ ...current, assignments: current.assignments.map((item) => item.id === assignment.id ? { ...item, status } : item) }));
@@ -287,16 +262,18 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="brand"><span className="brand-mark">C</span><span>Courseflow</span></div>
         <nav aria-label="Main navigation" onClick={() => setMobileOpen(false)}>
-          <a className="nav-item active" href="#dashboard"><Icon>⌂</Icon>Dashboard</a>
-          <a className="nav-item" href="#assignments"><Icon>✓</Icon>Assignments<span className="nav-count">{openAssignments.length}</span></a>
-          <a className="nav-item" href="#calendar"><Icon>□</Icon>Calendar</a>
-          <a className="nav-item" href="#courses"><Icon>▱</Icon>Courses</a>
+          <a className="nav-item active" href="#dashboard" aria-label="Dashboard"><UiIcon name="home"/>Dashboard</a>
+          <ul className="dashboard-subnav" aria-label="Dashboard sections">
+            <li><a className="nav-item" href="#assignments" aria-label="Assignments"><UiIcon name="assignments"/>Assignments<span className="nav-count">{openAssignments.length}</span></a></li>
+            <li><a className="nav-item" href="#calendar" aria-label="Calendar"><UiIcon name="calendar"/>Calendar</a></li>
+            <li><a className="nav-item" href="#courses" aria-label="Courses"><UiIcon name="courses"/>Courses</a></li>
+          </ul>
         </nav>
         <div className="sidebar-spacer" />
         <nav aria-label="Account navigation">
-          <button className="nav-item nav-button" onClick={() => setModal('sync')}><Icon>↻</Icon>Sync & integrations</button>
-          <Link className="nav-item" href={signedIn ? '/settings' : '/'}><Icon>⚙</Icon>{signedIn ? 'Settings' : 'Back to welcome'}</Link>
-          {signedIn && <a className="nav-item" href="/api/auth/signout"><Icon>↪</Icon>Sign out</a>}
+          <button className="nav-item nav-button" aria-label="Sync & integrations" onClick={() => setModal('sync')}><UiIcon name="sync"/>Sync & integrations</button>
+          <Link className="nav-item" href={signedIn ? '/settings' : '/'} aria-label={signedIn ? 'Settings' : 'Back to welcome'}><UiIcon name="settings"/>{signedIn ? 'Settings' : 'Back to welcome'}</Link>
+          {signedIn && <a className="nav-item" href="/api/auth/signout" aria-label="Sign out"><UiIcon name="signout"/>Sign out</a>}
         </nav>
         {signedIn ? (
           <Link className="profile-chip" href="/settings" aria-label="Open settings">
@@ -335,12 +312,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
             <article className="stat-card"><span className="stat-icon green">↻</span><div><span>Last synced</span><strong>{syncing ? 'Syncing…' : relativeSync(data.lastSyncedAt, currentTime)}</strong></div><small>{data.courses.length} sources connected</small></article>
           </div>
 
-          <section className="week-card" id="calendar">
-            <div className="section-heading"><div><span className="section-kicker">THIS WEEK</span><h2>{week[0].date.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric' })}–{week[6].date.toLocaleDateString('en-US', { timeZone: 'UTC', day: 'numeric' })}</h2></div><button onClick={exportCalendar}>Export calendar <span>→</span></button></div>
-            <div className="week-row">
-              {week.map((item) => <div className={`day ${item.today ? 'active' : ''}`} key={item.date.toISOString()}><span>{item.date.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' }).toUpperCase()}</span><strong>{item.date.getUTCDate()}</strong><div className="date-dots">{Array.from({length:Math.min(item.count, 3)}).map((_, index) => <i className={index % 2 ? 'gold-dot' : ''} key={index}/>)}</div></div>)}
-            </div>
-          </section>
+          <AssignmentCalendar assignments={data.assignments} currentTime={currentTime} onExport={exportCalendar}/>
 
           <section className="assignments-section" id="assignments">
             <div className="section-heading assignments-heading"><div><span className="section-kicker">UP NEXT</span><h2>Upcoming assignments</h2></div><div className="filters"><select aria-label="Filter by course" value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}><option value="all">All courses</option>{data.courses.map((course) => <option key={course.id} value={course.id}>{course.code}</option>)}</select><button className={showCompleted ? 'filter-active' : ''} onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? 'Hide completed' : 'Show completed'}</button></div></div>

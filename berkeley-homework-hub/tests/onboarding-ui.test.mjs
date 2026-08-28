@@ -63,3 +63,19 @@ test('tour explains local completion and truthfully summarizes an empty account'
   assert.ok(html.includes('Your dashboard will start empty'));
   assert.ok(html.includes('Skip tour'));
 });
+
+test('settings manages connections on the dashboard and keeps replaying the tour separate', () => {
+  const settingsModule = { exports: {} };
+  const settingsSource = readFileSync(new URL('../app/settings/settings-client.tsx', import.meta.url), 'utf8');
+  const compiledSettings = ts.transpileModule(settingsSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+  const settingsRequire = name => name === '../theme-preference' ? {
+    readTheme: () => 'system', serverTheme: () => 'system', subscribeTheme: () => () => {}, saveTheme() {},
+  } : resolve(name);
+  new Function('require', 'module', 'exports', compiledSettings)(settingsRequire, settingsModule, settingsModule.exports);
+  const html = renderToStaticMarkup(React.createElement(settingsModule.exports.default, {
+    name:'Alex', email:'alex@example.com', calendar:{connected:false,configured:true,googleEmail:null,lastSyncedAt:null},
+  }));
+  assert.match(html, /href="\/\?panel=sync"[^>]*>Manage classes and bCourses/);
+  assert.match(html, /href="\/\?setup=1&amp;step=3"[^>]*>Replay the setup tour/);
+  assert.ok(!html.includes('setup=1&amp;step=1'));
+});

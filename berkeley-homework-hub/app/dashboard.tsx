@@ -5,6 +5,7 @@ import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types
 import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCourse } from '../lib/course-catalog';
 import CoursePicker from './course-picker';
 import BcoursesConnection from './bcourses-connection';
+import ExtensionConnection from './extension-connection';
 import SyncUpdates from './sync-updates';
 import AssignmentCalendar from './assignment-calendar';
 import UiIcon from './ui-icon';
@@ -17,7 +18,7 @@ type Props = {
   signedIn: boolean;
   signInPath: string;
   currentTime: string;
-  initialPanel?: 'sync' | null;
+  initialPanel?: 'sync' | 'extension' | null;
 };
 
 const BERKELEY_TIME_ZONE = 'America/Los_Angeles';
@@ -74,7 +75,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
   const [query, setQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
   const [showCompleted, setShowCompleted] = useState(false);
-  const [modal, setModal] = useState<'add' | 'sync' | 'bcourses' | null>(initialPanel);
+  const [modal, setModal] = useState<'add' | 'sync' | 'bcourses' | 'extension' | null>(initialPanel);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [connectingCalendar, setConnectingCalendar] = useState(false);
@@ -342,8 +343,8 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       </section>
 
       {modal && <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
-        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onCustomSubmit={addClass} onBcourses={() => setModal('bcourses')} /> : modal === 'bcourses' ? <BcoursesConnection courses={data.courses} signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} onUpdate={(updated, message) => { setData(updated); setCourseFilter('all'); setToast(message); }} /> :
-        <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => setModal('bcourses')}><span className="integration-logo blue">bC</span><div><strong>Connect / manage bCourses</strong><small>Import private assignment deadlines from your calendar feed</small></div><span>→</span></button><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void fetch('/api/integrations/google/sync', { method:'POST' }).then((response) => setToast(response.ok ? 'Google Calendar synced.' : 'Google Calendar sync failed.')) : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button></div></section>}
+        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onCustomSubmit={addClass} onBcourses={() => setModal('bcourses')} /> : modal === 'bcourses' ? <BcoursesConnection courses={data.courses} signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} onUpdate={(updated, message) => { setData(updated); setCourseFilter('all'); setToast(message); }} /> : modal === 'extension' ? <ExtensionConnection signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} /> :
+        <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => setModal('bcourses')}><span className="integration-logo blue">bC</span><div><strong>Connect / manage bCourses</strong><small>Import private assignment deadlines from your calendar feed</small></div><span>→</span></button><button onClick={() => setModal('extension')}><span className="integration-logo purple">G</span><div><strong>Connect Gradescope extension</strong><small>Import deadlines visible in your signed-in course pages</small></div><span>→</span></button><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void fetch('/api/integrations/google/sync', { method:'POST' }).then((response) => setToast(response.ok ? 'Google Calendar synced.' : 'Google Calendar sync failed.')) : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button></div></section>}
       </div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
     </main>

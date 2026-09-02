@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Courseflow for Gradescope",
+  "version": "1.0.0",
+  "description": "Send assignment deadlines from your signed-in Gradescope course pages to Courseflow.",
+  "permissions": ["activeTab", "storage"],
+  "optional_host_permissions": [
+    "https://berkeley-homework-hub.vercel.app/*",
+    "http://localhost:3000/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.gradescope.com/courses/*", "https://gradescope.com/courses/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": { "service_worker": "service-worker.js" },
+  "action": {
+    "default_title": "Import this Gradescope course",
+    "default_popup": "popup.html"
+  }
+}

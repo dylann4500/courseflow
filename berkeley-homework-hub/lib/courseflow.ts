@@ -233,7 +233,9 @@ export async function syncUserCourses(userId: string, sourceCache = new Map<stri
   catch { /* The private integration records a safe, user-visible error. */ }
   const courseRows = await database.prepare('SELECT id,source_type AS sourceType,source_url AS sourceUrl FROM courses WHERE user_id = ?').bind(userId).all<{ id: string; sourceType: string; sourceUrl: string }>();
   const check = async (course: { id: string; sourceType: string; sourceUrl: string }) => {
-    if (course.sourceType === 'bcourses') return;
+    // Private sources are refreshed by their own trusted client/feed. The server
+    // cannot and must not attempt to impersonate a student on Gradescope.
+    if (course.sourceType === 'bcourses' || course.sourceType === 'browser_extension') return;
     const source = catalogBySourceType(course.sourceType);
     if (source?.availability === 'reference' || source?.availability === 'unconfirmed') {
       await database.prepare("UPDATE courses SET sync_status = 'reference' WHERE id = ? AND user_id = ? AND source_type = ? AND source_url = ?").bind(course.id, userId, course.sourceType, course.sourceUrl).run();

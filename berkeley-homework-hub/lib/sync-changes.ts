@@ -26,7 +26,9 @@ export function findSyncChanges(before: SyncSnapshot, after: SyncSnapshot): Chan
     const add = (kind: string, title: string, message: string) => notices.push({ kind, courseCode: course.code, title, message });
     if (!oldCourse) continue; // Adding a class is a user action, not a deadline-change alert.
     if (oldCourse.sourceType !== course.sourceType) {
-      add('source_changed', 'Assignment source updated', course.sourceType === 'bcourses' ? 'Your personal bCourses feed now takes priority. Previous-source assignments were replaced.' : 'This class is now using a different assignment source.');
+      add('source_changed', 'Assignment source updated', course.sourceType === 'bcourses' ? 'Your personal bCourses feed now takes priority. Previous-source assignments were replaced.'
+        : course.sourceType === 'browser_extension' ? 'Your signed-in Gradescope page now supplies this class. Previous-source assignments were replaced.'
+          : 'This class is now using a different assignment source.');
       continue;
     }
     if (course.syncStatus === 'needs_attention' && oldCourse.syncStatus !== 'needs_attention') add('source_error', 'Source needs attention', 'The latest check failed. Saved assignments are still available; open Sync & integrations to review the source.');

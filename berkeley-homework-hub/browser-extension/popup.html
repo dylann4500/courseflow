@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Courseflow</title><link rel="stylesheet" href="popup.css"></head>
+  <body>
+    <header><span class="mark">C</span><div><strong>Courseflow</strong><small>Gradescope importer</small></div></header>
+    <main>
+      <section id="connection">
+        <h1>Connect this browser</h1>
+        <p>Generate a revocable key in Courseflow’s Sync &amp; integrations panel, then paste it here.</p>
+        <label>Courseflow URL<input id="site" type="url" value="https://berkeley-homework-hub.vercel.app" spellcheck="false"></label>
+        <label>Extension key<input id="token" type="password" placeholder="cfext_…" spellcheck="false" autocomplete="off"></label>
+        <button id="connect" class="primary">Connect securely</button>
+        <button id="open-courseflow" class="link">Open Courseflow setup ↗</button>
+      </section>
+      <section id="import" hidden>
+        <div class="connected"><span>✓</span><div><strong>Connected to Courseflow</strong><small id="last-sync">No imports from this browser yet</small></div></div>
+        <div id="scan-state" class="notice">Open a Gradescope course’s assignment list, then reopen this extension.</div>
+        <div id="preview" hidden>
+          <label>Course code<input id="course-code" maxlength="24" placeholder="CS 70"></label>
+          <label>Course name<input id="course-name" maxlength="160"></label>
+          <div class="summary"><strong id="assignment-count"></strong><span id="skipped-count"></span></div>
+          <ul id="assignments"></ul>
+          <button id="sync" class="primary">Send to Courseflow</button>
+        </div>
+        <label class="toggle"><input id="auto-sync" type="checkbox"><span><strong>Sync when I visit this page</strong><small>Runs only while a signed-in Gradescope course page is open.</small></span></label>
+        <button id="disconnect" class="link danger">Forget this browser connection</button>
+      </section>
+      <p id="status" role="status"></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

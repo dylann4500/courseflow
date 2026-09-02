@@ -33,7 +33,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       signedIn={Boolean(user)}
       signInPath={chatGPTSignInPath('/')}
       currentTime={new Date().toISOString()}
-      initialPanel={params.panel === 'sync' ? 'sync' : null}
+      initialPanel={params.panel === 'sync' ? 'sync' : params.panel === 'extension' ? 'extension' : null}
     />
   );
 }

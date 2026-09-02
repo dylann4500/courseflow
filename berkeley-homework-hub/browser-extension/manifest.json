@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Courseflow for Gradescope",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Send assignment deadlines from your signed-in Gradescope course pages to Courseflow.",
   "permissions": ["activeTab", "storage"],
   "optional_host_permissions": [

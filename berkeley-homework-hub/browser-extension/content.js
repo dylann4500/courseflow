@@ -67,32 +67,78 @@
     return cells.find(cell => /\b(?:due|deadline)\b/i.test(cell.textContent || '') && !/late due/i.test(cell.textContent || '')) || null;
   }
 
+  function mainDueTime(row) {
+    // Gradescope's current student dashboard renders assignment names as
+    // buttons and exposes semantic labels on its time elements. Prefer those
+    // labels over column position so the Release and Late Due dates cannot be
+    // mistaken for the actual deadline.
+    const times = [...row.querySelectorAll('time[datetime]')];
+    return times.find(node => /\bdue at\b/i.test(node.getAttribute('aria-label') || '')
+      && !/released|late due/i.test(node.getAttribute('aria-label') || '')) || null;
+  }
+
+  function titleElement(row) {
+    return row.querySelector('button.js-submitAssignment, button[data-assignment-id], a[href*="/assignments/"]')
+      || row.querySelector(':scope > th:first-child button, :scope > th:first-child a, :scope > td:first-child button, :scope > td:first-child a');
+  }
+
+  function assignmentIdentity(element, courseId, title) {
+    const direct = element?.getAttribute?.('data-assignment-id');
+    if (direct && /^\d+$/.test(direct)) return direct;
+    const href = element?.getAttribute?.('href') || element?.href || '';
+    const fromLink = href.match(/\/assignments\/(\d+)/)?.[1];
+    if (fromLink) return fromLink;
+    const fromAction = element?.getAttribute?.('onclick')?.match(/\b(\d{3,})\b/)?.[1];
+    if (fromAction) return fromAction;
+    // Current Gradescope buttons normally expose data-assignment-id. This
+    // deterministic fallback keeps an unusual row stable across due-date edits.
+    let hash = 2166136261;
+    for (const character of `${courseId}:${title.toLowerCase()}`) { hash ^= character.charCodeAt(0); hash = Math.imul(hash, 16777619); }
+    return `row-${(hash >>> 0).toString(16)}`;
+  }
+
+  function courseName(heading, code) {
+    const cleanedHeading = clean(heading).replace(COURSE_RE, '').replace(/\b(?:Fall|Spring|Summer|Winter)\s+20\d{2}\b/ig, '')
+      .replace(/\bCourse\s*ID\s*:\s*\d+\b/ig, '').replace(/^[\s·:–—-]+|[\s·:–—-]+$/g, '');
+    const candidates = [...document.querySelectorAll('h1,h2,h3,[class*="course"][class*="name"],[class*="course"][class*="title"]')]
+      .map(node => clean(node.textContent)).filter(text => text.length > 4 && text.length <= 160 && text !== code
+        && !/^(dashboard|instructors?|course actions?|regrade requests?)$/i.test(text)
+        && !/\bCourse\s*ID\b/i.test(text) && !/^Fall 2026$/i.test(text));
+    const descriptive = candidates.find(text => !COURSE_RE.test(text) && /[A-Za-z]{4}/.test(text));
+    return (descriptive || cleanedHeading || `${code || 'Gradescope course'} assignments`).slice(0, 160);
+  }
+
   function scan() {
     const match = location.pathname.match(/^\/courses\/(\d+)/);
     if (!match) return { error: 'Open a Gradescope course assignments page first.' };
     const heading = clean(document.querySelector('h1, .courseHeader--title, [class*="courseHeader"]')?.textContent || document.title);
     const code = courseCode(heading) || courseCode(document.title);
-    const name = heading.replace(COURSE_RE, '').replace(/^[\s·:–—-]+|[\s·:–—-]+$/g, '') || heading || 'Gradescope course';
-    const rows = [...document.querySelectorAll('tr, [role="row"]')];
+    const name = courseName(heading, code);
+    const rows = [...document.querySelectorAll('table tbody tr, [role="row"]')];
     const assignments = new Map();
+    let candidates = 0;
+    let undated = 0;
     for (const row of rows) {
-      const link = row.querySelector('a[href*="/assignments/"]');
-      if (!link) continue;
-      const url = new URL(link.href, location.href);
-      const id = url.pathname.match(/\/assignments\/(\d+)/)?.[1];
-      const title = clean(link.textContent || link.getAttribute('aria-label'));
-      if (!id || !title || assignments.has(id)) continue;
+      const element = titleElement(row);
+      if (!element) continue;
+      candidates += 1;
+      const title = clean(element.textContent || element.getAttribute('aria-label'));
+      if (!title) continue;
+      const id = assignmentIdentity(element, match[1], title);
+      if (assignments.has(id)) continue;
+      const href = element.getAttribute?.('href') || element.href;
+      const url = href ? new URL(href, location.href) : new URL(`/courses/${match[1]}/assignments/${id}`, location.origin);
       const cell = dueCell(row);
-      const time = cell?.querySelector('time[datetime]') || row.querySelector('[data-due-date]');
+      const time = mainDueTime(row) || cell?.querySelector('time[datetime]') || row.querySelector('[data-due-date]');
       const dueAt = deadline(cell?.textContent || row.textContent, time?.getAttribute('datetime') || time?.getAttribute('data-due-date'));
-      if (!dueAt) continue;
+      if (!dueAt) { undated += 1; continue; }
       assignments.set(id, { externalId: id, title, kind: kind(title), dueAt, sourceUrl: url.toString() });
     }
     return {
       provider: 'gradescope',
       course: { externalId: match[1], code, name: name.slice(0, 160), term: 'Fall 2026', sourceUrl: `https://${location.hostname}/courses/${match[1]}` },
       assignments: [...assignments.values()],
-      page: { rows: rows.length, skipped: rows.filter(row => row.querySelector('a[href*="/assignments/"]')).length - assignments.size }
+      page: { rows: rows.length, candidates, skipped: undated }
     };
   }
 

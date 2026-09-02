@@ -167,7 +167,7 @@ export function createExtensionService(db: DB) {
       .bind(courseId, userId, input.course.code, input.course.name, input.course.sourceUrl, now, now));
     else queries.push(db.prepare(`UPDATE courses SET code=?,name=?,source_type='browser_extension',source_url=?,platform='Gradescope via Courseflow extension',
       term='Fall 2026',sync_status='verified',last_synced_at=? WHERE id=? AND user_id=?`)
-      .bind(input.course.code, input.course.name, input.course.sourceUrl, now, courseId, userId));
+      .bind(input.course.code, course.name, input.course.sourceUrl, now, courseId, userId));
     if (firstTakeover) queries.push(db.prepare('DELETE FROM assignments WHERE user_id=? AND course_id=?').bind(userId, courseId));
     queries.push(db.prepare(`INSERT INTO extension_courses (user_id,provider,external_course_id,course_id,last_imported_at) VALUES (?,?,?,?,NOW())
       ON CONFLICT(user_id,provider,external_course_id) DO UPDATE SET course_id=excluded.course_id,last_imported_at=NOW()`)

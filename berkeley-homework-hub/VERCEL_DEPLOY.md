@@ -29,6 +29,11 @@ In Google Cloud Console:
 
 1. Create or select a project and enable the Google Calendar API.
 2. Configure the OAuth consent screen.
+   For a deployed app, set the audience publishing status to **In production**.
+   Google's **Testing** status expires refresh tokens after seven days when
+   Calendar scope is requested, which stops background sync until the user
+   reconnects. Complete Google's verification process if the consent screen
+   requires it for your audience and scopes.
 3. Create an OAuth client with application type **Web application**.
 4. Add the production origin, for example `https://courseflow-berkeley.vercel.app`, as an authorized JavaScript origin.
 5. Add this exact authorized redirect URI:

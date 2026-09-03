@@ -5,9 +5,9 @@ import { syncGoogleDeadlineEvents, type ExistingGoogleEvent } from './google-cal
 import { createGoogleOAuth } from './google-oauth';
 import type { OAuthIntent } from './auth-flow';
 import { googleIdentityCredentials, missingGoogleConfiguration } from './google-config';
+import { GoogleCalendarReconnectError, refreshGoogleAccessToken } from './google-calendar-auth';
 
 type GoogleConfig = { clientId: string; clientSecret: string; encryptionKey: string; siteUrl: string };
-type TokenResponse = { access_token?: string; refresh_token?: string; error?: string; error_description?: string };
 type GoogleEvent = ExistingGoogleEvent;
 export type GoogleOAuthUser = { userId: string; displayName: string; email: string; fullName: string | null };
 
@@ -108,17 +108,18 @@ export async function cancelGoogleOAuth(state: string, currentUserId?: string) {
 async function accessToken(userId: string) {
   const settings = config();
   if (!settings) throw new Error('Google Calendar is not configured.');
-  const row = await database().prepare('SELECT encrypted_refresh_token AS encryptedRefreshToken FROM google_calendar_connections WHERE user_id = ?').bind(userId).first<{ encryptedRefreshToken: string }>();
+  const db = database();
+  const row = await db.prepare('SELECT encrypted_refresh_token AS encryptedRefreshToken FROM google_calendar_connections WHERE user_id = ?').bind(userId).first<{ encryptedRefreshToken: string }>();
   if (!row) throw new Error('Google Calendar is not connected.');
-  const refreshToken = await decryptToken(row.encryptedRefreshToken, settings.encryptionKey);
-  const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: settings.clientId, client_secret: settings.clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  const token = await response.json() as TokenResponse;
-  if (!response.ok || !token.access_token) throw new Error(token.error_description ?? 'Google access could not be refreshed.');
-  return token.access_token;
+  const removeStaleCredential = () => db.prepare('DELETE FROM google_calendar_connections WHERE user_id = ? AND encrypted_refresh_token = ?')
+    .bind(userId, row.encryptedRefreshToken).run().then(() => undefined);
+  let refreshToken: string;
+  try { refreshToken = await decryptToken(row.encryptedRefreshToken, settings.encryptionKey); }
+  catch {
+    await removeStaleCredential();
+    throw new GoogleCalendarReconnectError();
+  }
+  return refreshGoogleAccessToken(settings, refreshToken, removeStaleCredential);
 }
 
 async function googleRequest(path: string, token: string, init?: RequestInit) {

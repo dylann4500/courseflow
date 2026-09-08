@@ -1,12 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCoursePage, parseCS61BFall2026, parseMath51Fall2026, parseMath53Fall2026, parseExplicitTableDeadlines, SourcePendingError, scrapeCoursePage } from '../lib/scrapers.ts';
+import { parseCoursePage, parseCS61A, parseCS61BFall2026, parseMath51Fall2026, parseMath53Fall2026, parseExplicitTableDeadlines, SourcePendingError, scrapeCoursePage } from '../lib/scrapers.ts';
 import { icsDateFields } from '../lib/ics-dates.ts';
 import { buildGoogleDeadlineEvent } from '../lib/google-calendar-events.ts';
 
 const math51Url = 'https://math.berkeley.edu/~apaulin/51%20(Fall%202026).html';
 const math53Url = 'https://math.berkeley.edu/~sethian/math53_2026/homeworks.html';
 const math53Policy = 'Homeworks are due in your section on Monday of the listed week.';
+
+test('CS61A parses projects with one or multiple checkpoints', () => {
+  const html = `<div class="syllabus-item"><strong class="label label-project">Project 1</strong><a href="/fa26/projects/hog/">The Game of Hog (due Thu 9/17; checkpoint Thu 9/10)</a></div>
+    <div class="syllabus-item"><strong class="label label-project">Project 3</strong>Ants (due Fri 10/23; checkpoint 1 Fri 10/16; checkpoint 2 Wed 10/21)</div>`;
+  const items = parseCS61A(html, 'https://cs61a.org/fa26/');
+  assert.deepEqual(items.map(item => [item.title, item.dueAt]), [
+    ['Project 1: The Game of Hog', '2026-09-17T23:59:00-07:00'],
+    ['Project 1 Checkpoint: The Game of Hog', '2026-09-10T23:59:00-07:00'],
+    ['Project 3: Ants', '2026-10-23T23:59:00-07:00'],
+    ['Project 3 Checkpoint 1: Ants', '2026-10-16T23:59:00-07:00'],
+    ['Project 3 Checkpoint 2: Ants', '2026-10-21T23:59:00-07:00'],
+  ]);
+  assert.equal(items[1].sourceUrl, 'https://cs61a.org/fa26/projects/hog/');
+});
 
 test('Math 51 parses deadline headings, not lecture rows or section-specific quizzes', () => {
   const html = `<h1>Math 51 Fall 2026</h1><p>These will be due each Wednesday at 11.59pm on Gradescope.</p>

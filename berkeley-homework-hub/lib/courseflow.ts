@@ -1,7 +1,7 @@
 import type { AssignmentRecord, CourseRecord, DashboardData } from './types';
 import { scrapeCoursePage, SourcePendingError, type ScrapedAssignment } from './scrapers';
 import { database } from './database';
-import { FALL_2026_SOURCES, COURSE_CATALOG, catalogBySourceType, matchCatalogSource, normalizeCourseCode } from './course-catalog';
+import { FALL_2026_SOURCES, COURSE_CATALOG, catalogBySourceType, matchCatalogSource, normalizeCourseCode, publicCatalogSourceForCode } from './course-catalog';
 import { icsDateFields } from './ics-dates';
 import { createBcoursesService } from './bcourses-store';
 import { createSyncState } from './sync-state';
@@ -78,7 +78,29 @@ async function ensureFall2026Sources(userId: string) {
   // New accounts start empty; onboarding adds only the student's chosen classes.
   const database = db();
   const now = new Date().toISOString();
-  const saved = await database.prepare('SELECT source_type AS sourceType,name,source_url AS sourceUrl,instructor,platform,term,accent FROM courses WHERE user_id = ?').bind(userId).all<CourseRecord>();
+  const initial = await database.prepare(`SELECT id,code,name,source_type AS sourceType,source_url AS sourceUrl,
+    instructor,platform,term,accent,sync_status AS syncStatus,last_synced_at AS lastSyncedAt FROM courses WHERE user_id = ?`)
+    .bind(userId).all<CourseRecord>();
+  // Older builds allowed a Gradescope import to take over even when a reliable
+  // public feed existed. Restore those courses before the normal sync chooses
+  // which sources to fetch. Imported rows remain until a successful public
+  // scrape replaces them, so a transient website failure never loses deadlines.
+  const recoverable = initial.results.flatMap((course) => {
+    if (course.sourceType !== 'browser_extension') return [];
+    const source = publicCatalogSourceForCode(course.code, course.term);
+    return source ? [{ course, source }] : [];
+  });
+  await database.batch(recoverable.map(({ course, source }) => database.prepare(`UPDATE courses SET
+    name = ?, source_type = ?, source_url = ?, instructor = ?, platform = ?, term = ?, accent = ?,
+    sync_status = 'ready', last_synced_at = NULL WHERE id = ? AND user_id = ? AND source_type = 'browser_extension'`).bind(
+      source.name, source.sourceType, source.sourceUrl, source.instructor, source.platform, source.term,
+      source.accent, course.id, userId,
+    )));
+  const saved = recoverable.length
+    ? await database.prepare(`SELECT id,code,name,source_type AS sourceType,source_url AS sourceUrl,
+      instructor,platform,term,accent,sync_status AS syncStatus,last_synced_at AS lastSyncedAt FROM courses WHERE user_id = ?`)
+      .bind(userId).all<CourseRecord>()
+    : initial;
   const changed = COURSE_CATALOG.filter((source) => saved.results.some((course) => course.sourceType === source.sourceType
     && (['name', 'sourceUrl', 'instructor', 'platform', 'term', 'accent'] as const).some((field) => course[field] !== source[field])));
   await database.batch(changed.map((source) => database.prepare(`UPDATE courses SET

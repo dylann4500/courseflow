@@ -216,19 +216,30 @@ export function parseCS61A(html: string, sourceUrl: string): ScrapedAssignment[]
   for (const match of withoutComments(html).matchAll(itemPattern)) {
     const item = match[1];
     const label = item.match(/label-(homework-released|homework|lab|project)[^"']*["'][^>]*>([^<]+)<\/strong>/i);
-    const due = cleanHtml(item).match(/\(due\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)?\s*(\d{1,2})\/(\d{1,2})\)/i);
+    const fullText = cleanHtml(item);
+    const due = fullText.match(/\bdue\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)?\s*(\d{1,2})\/(\d{1,2})/i);
     if (!label || !due) continue;
     const labelText = cleanHtml(label[2]);
     const kind = label[1].startsWith('homework') ? 'Homework' : `${label[1][0].toUpperCase()}${label[1].slice(1)}`;
-    const fullText = cleanHtml(item);
     const topic = fullText.replace(labelText, '').replace(/\(due[\s\S]*$/i, '').trim();
     const href = item.match(/href=["']([^"']+)["']/i)?.[1];
+    const assignmentUrl = href ? new URL(href, sourceUrl).toString() : sourceUrl;
     results.push({
       title: topic ? `${labelText}: ${topic}` : labelText,
       kind,
       dueAt: pacificDueDate(year, Number(due[1]), Number(due[2])),
-      sourceUrl: href ? new URL(href, sourceUrl).toString() : sourceUrl,
+      sourceUrl: assignmentUrl,
     });
+    if (kind === 'Project') {
+      for (const checkpoint of fullText.matchAll(/\bcheckpoint(?:\s+(\d+))?\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)?\s*(\d{1,2})\/(\d{1,2})/gi)) {
+        results.push({
+          title: `${labelText} Checkpoint${checkpoint[1] ? ` ${checkpoint[1]}` : ''}${topic ? `: ${topic}` : ''}`,
+          kind: 'Project checkpoint',
+          dueAt: pacificDueDate(year, Number(checkpoint[2]), Number(checkpoint[3])),
+          sourceUrl: assignmentUrl,
+        });
+      }
+    }
   }
   return results;
 }

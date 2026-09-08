@@ -147,6 +147,12 @@ export function catalogBySourceType(sourceType: string) {
   return COURSE_CATALOG.find((course) => course.sourceType === sourceType);
 }
 
+export function publicCatalogSourceForCode(code: string, term = 'Fall 2026') {
+  if (term !== 'Fall 2026') return undefined;
+  return COURSE_CATALOG.find((course) => course.availability === 'public'
+    && normalizeCourseCode(course.code) === normalizeCourseCode(code));
+}
+
 function urlKey(value: string) {
   const url = new URL(value);
   return `${url.protocol}//${url.host}${decodeURIComponent(url.pathname).replace(/\/$/, '')}`;

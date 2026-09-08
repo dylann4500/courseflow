@@ -78,6 +78,17 @@ test('students are isolated and bCourses is never silently replaced', async () =
   assert.equal((await pg.query("SELECT COUNT(*)::int AS count FROM assignments WHERE user_id='alice'")).rows[0].count, 2);
 });
 
+test('Gradescope cannot disable a reliable public course-site sync', async () => {
+  await pg.query(`INSERT INTO courses VALUES ('course-61a','alice','CS 61A','SICP','cs61a','https://cs61a.org/fa26/','DeNero','Pensieve + OK','Fall 2026','blue','verified',NULL,'now')`);
+  const input = payload();
+  input.course.code = 'COMPSCI 61A';
+  input.course.name = 'SICP';
+  await assert.rejects(service.importCourse('alice', input), /automatic public course-site sync/);
+  const course = (await pg.query("SELECT source_type FROM courses WHERE id='course-61a'")).rows[0];
+  assert.equal(course.source_type, 'cs61a');
+  assert.equal((await pg.query('SELECT COUNT(*)::int AS count FROM assignments')).rows[0].count, 0);
+});
+
 test('validation rejects other providers, deceptive hosts, duplicates, and dates outside Fall 2026', () => {
   for (const change of [
     value => { value.provider = 'ed'; },

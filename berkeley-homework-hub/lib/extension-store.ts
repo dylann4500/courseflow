@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { database } from './database';
-import { normalizeCourseCode } from './course-catalog.ts';
+import { normalizeCourseCode, publicCatalogSourceForCode } from './course-catalog.ts';
 
 type DB = ReturnType<typeof database>;
 export class ExtensionImportError extends Error {}
@@ -116,7 +116,7 @@ export function createExtensionService(db: DB) {
       WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`).bind(userId).all<TokenRow>();
     const imports = await db.prepare(`SELECT ec.provider,c.code,c.name,ec.last_imported_at AS lastImportedAt
       FROM extension_courses ec JOIN courses c ON c.id=ec.course_id AND c.user_id=ec.user_id
-      WHERE ec.user_id=? ORDER BY ec.last_imported_at DESC`).bind(userId).all<{ provider: string; code: string; name: string; lastImportedAt: string }>();
+      WHERE ec.user_id=? AND c.source_type='browser_extension' ORDER BY ec.last_imported_at DESC`).bind(userId).all<{ provider: string; code: string; name: string; lastImportedAt: string }>();
     return { tokens: tokens.results, imports: imports.results };
   }
 
@@ -149,6 +149,10 @@ export function createExtensionService(db: DB) {
   async function importCourse(userId: string, raw: unknown) {
     await ensure();
     const input = validateExtensionImport(raw);
+    const publicSource = publicCatalogSourceForCode(input.course.code, input.course.term);
+    if (publicSource) {
+      throw new ExtensionImportError(`${publicSource.code} already has an automatic public course-site sync. Use Sync all classes now; a Gradescope import would disable that feed.`);
+    }
     const mapping = await db.prepare(`SELECT course_id AS courseId FROM extension_courses
       WHERE user_id=? AND provider=? AND external_course_id=?`).bind(userId, input.provider, input.course.externalId).first<{ courseId: string }>();
     const saved = await db.prepare('SELECT id,code,source_type AS sourceType,name FROM courses WHERE user_id=?').bind(userId).all<SavedCourse>();

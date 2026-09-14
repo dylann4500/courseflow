@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentsByDay, calendarDateKey, calendarDays, shiftCalendar } from '../lib/dashboard-calendar.ts';
+import { assignmentsByDay, calendarDateKey, calendarDays, isPastDeadline, shiftCalendar } from '../lib/dashboard-calendar.ts';
 
 test('week grid is Monday-first and crosses month/year boundaries', () => {
   assert.deepEqual(calendarDays('2026-01-01', 'week'), ['2025-12-29','2025-12-30','2025-12-31','2026-01-01','2026-01-02','2026-01-03','2026-01-04']);
@@ -35,4 +35,10 @@ test('deadline counts use Pacific dates, exclude completed work and sort exact t
   assert.equal(grouped.get('2026-09-02')[0].id, 'date-only');
   assert.equal(grouped.size, 2);
   assert.equal(calendarDateKey('2026-11-02T07:59:00Z'), '2026-11-01');
+});
+
+test('past-deadline filtering changes immediately after the exact deadline', () => {
+  assert.equal(isPastDeadline('2026-09-14T19:00:00-07:00', '2026-09-14T18:59:59-07:00'), false);
+  assert.equal(isPastDeadline('2026-09-14T19:00:00-07:00', '2026-09-14T19:00:01-07:00'), true);
+  assert.equal(isPastDeadline('invalid', '2026-09-14T19:00:01-07:00'), false);
 });

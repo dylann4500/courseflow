@@ -10,6 +10,7 @@ import SyncUpdates from './sync-updates';
 import AssignmentCalendar from './assignment-calendar';
 import UiIcon from './ui-icon';
 import Link from 'next/link';
+import { isPastDeadline } from '../lib/dashboard-calendar';
 
 type Props = {
   initialData: DashboardData;
@@ -76,6 +77,8 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
   const [query, setQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
   const [showCompleted, setShowCompleted] = useState(false);
+  const [showPast, setShowPast] = useState(false);
+  const [referenceTime, setReferenceTime] = useState(currentTime);
   const [modal, setModal] = useState<'add' | 'sync' | 'bcourses' | 'extension' | null>(initialPanel);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -107,6 +110,11 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       setSyncing(false);
     }
   }, [signedIn]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setReferenceTime(new Date().toISOString()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
@@ -166,15 +174,23 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const openAssignments = data.assignments.filter((item) => item.status !== 'complete');
+  const currentAssignments = data.assignments.filter((item) => !isPastDeadline(item.dueAt, referenceTime));
+  const openAssignments = currentAssignments.filter((item) => item.status !== 'complete');
   const filteredAssignments = data.assignments.filter((item) => {
     const matchesQuery = `${item.title} ${item.courseCode} ${item.kind}`.toLowerCase().includes(query.toLowerCase());
     const matchesCourse = courseFilter === 'all' || item.courseId === courseFilter;
     const matchesStatus = showCompleted || item.status !== 'complete';
-    return matchesQuery && matchesCourse && matchesStatus;
+    const matchesDate = showPast || !isPastDeadline(item.dueAt, referenceTime);
+    return matchesQuery && matchesCourse && matchesStatus && matchesDate;
   });
   const hasLimitedSources = data.courses.some((course) => (courseFilter === 'all' || courseFilter === course.id) && course.syncStatus !== 'verified');
-  const referenceNow = new Date(currentTime).getTime();
+  const hasHiddenPastAssignments = !showPast && data.assignments.some((item) => {
+    const matchesQuery = `${item.title} ${item.courseCode} ${item.kind}`.toLowerCase().includes(query.toLowerCase());
+    const matchesCourse = courseFilter === 'all' || item.courseId === courseFilter;
+    const matchesStatus = showCompleted || item.status !== 'complete';
+    return matchesQuery && matchesCourse && matchesStatus && isPastDeadline(item.dueAt, referenceTime);
+  });
+  const referenceNow = new Date(referenceTime).getTime();
   const dueThisWeek = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 7 * 86_400_000).length;
   const dueSoon = openAssignments.filter((item) => new Date(item.dueAt).getTime() < referenceNow + 24 * 60 * 60_000).length;
 
@@ -308,7 +324,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
 
         <div className="content">
           <div className="eyebrow"><span className={`live-dot ${data.courses.some((course) => course.syncStatus !== 'verified') ? 'warn' : ''}`}/>{syncing ? 'CHECKING FALL 2026 SOURCES' : 'FALL 2026 COURSEWORK'}</div>
-          <h1>Good {zonedParts(currentTime).hour < 12 ? 'morning' : zonedParts(currentTime).hour < 18 ? 'afternoon' : 'evening'}, {firstName}.</h1>
+          <h1>Good {zonedParts(referenceTime).hour < 12 ? 'morning' : zonedParts(referenceTime).hour < 18 ? 'afternoon' : 'evening'}, {firstName}.</h1>
           <p className="lede">Here’s what’s happening with your coursework.</p>
 
           <aside className="term-banner">
@@ -324,23 +340,23 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
           <div className="stat-grid">
             <article className="stat-card"><span className="stat-icon blue">✓</span><div><span>Due this week</span><strong>{dueThisWeek} assignment{dueThisWeek === 1 ? '' : 's'}</strong></div><small>{dueSoon || 'No'} due in the next 24h</small></article>
             <article className="stat-card"><span className="stat-icon gold">↯</span><div><span>Course updates</span><strong>{data.updates} unread updates</strong></div><small>Saved until you mark them read</small></article>
-            <article className="stat-card"><span className="stat-icon green">↻</span><div><span>Last synced</span><strong>{syncing ? 'Syncing…' : relativeSync(data.lastSyncedAt, currentTime)}</strong></div><small>{data.courses.length} sources connected</small></article>
+            <article className="stat-card"><span className="stat-icon green">↻</span><div><span>Last synced</span><strong>{syncing ? 'Syncing…' : relativeSync(data.lastSyncedAt, referenceTime)}</strong></div><small>{data.courses.length} sources connected</small></article>
           </div>
 
-          <AssignmentCalendar assignments={data.assignments} currentTime={currentTime} onExport={exportCalendar}/>
+          <AssignmentCalendar assignments={showPast ? data.assignments : currentAssignments} currentTime={referenceTime} showPast={showPast} onTogglePast={() => setShowPast(value => !value)} onExport={exportCalendar}/>
 
           <section className="assignments-section" id="assignments">
-            <div className="section-heading assignments-heading"><div><span className="section-kicker">UP NEXT</span><h2>Upcoming assignments</h2></div><div className="filters"><select aria-label="Filter by course" value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}><option value="all">All courses</option>{data.courses.map((course) => <option key={course.id} value={course.id}>{course.code}</option>)}</select><button className={showCompleted ? 'filter-active' : ''} onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? 'Hide completed' : 'Show completed'}</button></div></div>
+            <div className="section-heading assignments-heading"><div><span className="section-kicker">{showPast ? 'ALL DEADLINES' : 'UP NEXT'}</span><h2>{showPast ? 'All assignments' : 'Upcoming assignments'}</h2></div><div className="filters"><select aria-label="Filter by course" value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}><option value="all">All courses</option>{data.courses.map((course) => <option key={course.id} value={course.id}>{course.code}</option>)}</select><button data-mobile-label="↶" aria-pressed={showPast} className={showPast ? 'filter-active' : ''} onClick={() => setShowPast(!showPast)}>{showPast ? 'Hide past' : 'Show past'}</button><button data-mobile-label="✓" aria-pressed={showCompleted} className={showCompleted ? 'filter-active' : ''} onClick={() => setShowCompleted(!showCompleted)}>{showCompleted ? 'Hide completed' : 'Show completed'}</button></div></div>
             <div className="assignment-list">
               {filteredAssignments.length ? filteredAssignments.map((assignment) => (
                 <article className={`assignment ${assignment.status === 'complete' ? 'complete' : ''}`} key={assignment.id}>
                   <button className={`check ${assignment.status === 'complete' ? 'checked' : ''}`} aria-label={`${assignment.status === 'complete' ? 'Reopen' : 'Complete'} ${assignment.title}`} onClick={() => void toggleAssignment(assignment)}>{assignment.status === 'complete' ? '✓' : ''}</button>
                   <span className={`course-badge ${assignment.accent}`}>{assignment.courseCode.replace(/[^0-9A-Z]/g, '').slice(-3)}</span>
                   <div className="assignment-copy"><span>{assignment.courseCode} · FALL 2026</span><h3>{assignment.title}</h3><p>{assignment.kind} · {data.courses.find((course) => course.id === assignment.courseId)?.platform ?? 'Official course page'}</p>{assignment.dueNote && <p className="deadline-note">{assignment.dueNote}</p>}</div>
-                  <div className={`due ${dueLabel(assignment.dueAt, currentTime) === 'Today' ? 'urgent' : ''}`}><span>{dueLabel(assignment.dueAt, currentTime)}</span><strong>{assignment.dueDateOnly ? 'See deadline note' : dueTime(assignment.dueAt)}</strong></div>
+                  <div className={`due ${dueLabel(assignment.dueAt, referenceTime) === 'Today' ? 'urgent' : ''}`}><span>{dueLabel(assignment.dueAt, referenceTime)}</span><strong>{assignment.dueDateOnly ? 'See deadline note' : dueTime(assignment.dueAt)}</strong></div>
                   {assignment.sourceUrl ? <a className="more" href={assignment.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${assignment.title} source`}>↗</a> : null}
                 </article>
-              )) : <div className="empty-state"><span>{hasLimitedSources ? '◇' : '✓'}</span><strong>{!data.courses.length ? 'No classes connected yet.' : hasLimitedSources ? 'No matching imported assignments.' : 'You’re all caught up.'}</strong><p>{!data.courses.length ? 'Add a class to start bringing your assignments together.' : hasLimitedSources ? 'Some class feeds are partial or unavailable. Check Your classes and the official sources.' : 'Try another course or clear your search.'}</p></div>}
+              )) : <div className="empty-state"><span>{hasLimitedSources ? '◇' : '✓'}</span><strong>{!data.courses.length ? 'No classes connected yet.' : hasHiddenPastAssignments ? 'No current assignments.' : hasLimitedSources ? 'No matching imported assignments.' : 'You’re all caught up.'}</strong><p>{!data.courses.length ? 'Add a class to start bringing your assignments together.' : hasHiddenPastAssignments ? 'Past deadlines are hidden. Choose “Show past” to see them again.' : hasLimitedSources ? 'Some class feeds are partial or unavailable. Check Your classes and the official sources.' : 'Try another course or clear your search.'}</p></div>}
             </div>
           </section>
 
@@ -349,7 +365,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
             <div className="source-grid">
               {data.courses.map((course) => {
                 const catalog = catalogBySourceType(course.sourceType);
-                return <article className="source-card" key={course.id}><span className={`course-badge ${course.accent}`}>{course.code.replace(/[^0-9A-Z]/g, '').slice(-3)}</span><div><strong>{course.code}<em className={course.syncStatus !== 'verified' ? 'source-limited' : ''}>{course.syncStatus === 'verified' ? 'SYNCED' : course.syncStatus === 'partial' ? 'PARTIAL' : course.syncStatus === 'reference' ? 'LINK ONLY' : course.syncStatus === 'pending' ? 'PENDING' : 'CHECK SOURCE'}</em></strong><span>{course.instructor} · {course.term}{catalog ? ` · ${catalog.section}` : ''}</span><small><i className={course.syncStatus !== 'verified' ? 'status-warn' : ''}/> {courseSyncLabel(course.syncStatus)}{course.lastSyncedAt ? ` · ${relativeSync(course.lastSyncedAt, currentTime)}` : ''}<b>{course.platform}</b></small>{catalog && <p className="source-note">{catalog.note}</p>}</div><div className="source-actions"><a href={course.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open source page for ${course.code}`}>↗</a><button onClick={() => void removeClass(course)} aria-label={`Remove ${course.code}`}>×</button></div></article>;
+                return <article className="source-card" key={course.id}><span className={`course-badge ${course.accent}`}>{course.code.replace(/[^0-9A-Z]/g, '').slice(-3)}</span><div><strong>{course.code}<em className={course.syncStatus !== 'verified' ? 'source-limited' : ''}>{course.syncStatus === 'verified' ? 'SYNCED' : course.syncStatus === 'partial' ? 'PARTIAL' : course.syncStatus === 'reference' ? 'LINK ONLY' : course.syncStatus === 'pending' ? 'PENDING' : 'CHECK SOURCE'}</em></strong><span>{course.instructor} · {course.term}{catalog ? ` · ${catalog.section}` : ''}</span><small><i className={course.syncStatus !== 'verified' ? 'status-warn' : ''}/> {courseSyncLabel(course.syncStatus)}{course.lastSyncedAt ? ` · ${relativeSync(course.lastSyncedAt, referenceTime)}` : ''}<b>{course.platform}</b></small>{catalog && <p className="source-note">{catalog.note}</p>}</div><div className="source-actions"><a href={course.sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open source page for ${course.code}`}>↗</a><button onClick={() => void removeClass(course)} aria-label={`Remove ${course.code}`}>×</button></div></article>;
               })}
             </div>
           </section>

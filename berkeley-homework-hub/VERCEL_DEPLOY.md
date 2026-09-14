@@ -21,6 +21,12 @@ openssl rand -hex 32
 
 Set the first value as `SESSION_SECRET` and the second as `GOOGLE_TOKEN_ENCRYPTION_KEY` in Vercel. Never prefix either variable with `NEXT_PUBLIC_`.
 
+For daily assignment emails, verify a sending domain in Resend and add `RESEND_API_KEY`
+and `REMINDER_FROM_EMAIL` (for example, `Courseflow <reminders@your-domain.com>`).
+The existing daily cron sends each enabled user a digest of open assignments due
+in the next seven days. It runs at 15:00 UTC, which is 7:00 a.m. Pacific Standard
+Time and 8:00 a.m. Pacific Daylight Time.
+
 Deploy once to reserve the production hostname. You can leave the Google client variables empty for this first deployment; the public preview will still render.
 
 ## 3. Configure Google OAuth

@@ -1,5 +1,5 @@
 import type { database } from './database';
-export type OnboardingProfile = { name: string; step: number; completedAt: string | null };
+export type OnboardingProfile = { name: string; step: number; completedAt: string | null; dailyReminderEnabled: boolean };
 type Identity = { userId: string; fullName: string | null; email: string };
 type DB = ReturnType<typeof database>;
 const schemas = new WeakMap<DB, Promise<void>>();
@@ -21,20 +21,26 @@ export function validateOnboardingUpdate(value: unknown): { name: string; step: 
 export function createOnboardingStore(db: DB) {
   async function ensure() {
     if (!schemas.has(db)) schemas.set(db, db.prepare(`CREATE TABLE IF NOT EXISTS user_profiles (
-      user_id TEXT PRIMARY KEY,name TEXT NOT NULL,onboarding_step INTEGER NOT NULL DEFAULT 0,
+      user_id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT,daily_reminder_enabled BOOLEAN NOT NULL DEFAULT TRUE,onboarding_step INTEGER NOT NULL DEFAULT 0,
       onboarding_completed_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`).run().then(() => undefined).catch(error => { schemas.delete(db); throw error; }));
+    )`).run().then(async () => {
+      await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS email TEXT').run();
+      await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS daily_reminder_enabled BOOLEAN NOT NULL DEFAULT TRUE').run();
+    }).then(() => undefined).catch(error => { schemas.delete(db); throw error; }));
     await schemas.get(db);
   }
   async function get(userId: string) {
     await ensure();
-    return db.prepare('SELECT name,onboarding_step AS step,onboarding_completed_at AS completedAt FROM user_profiles WHERE user_id=?').bind(userId).first<OnboardingProfile>();
+    return db.prepare('SELECT name,onboarding_step AS step,onboarding_completed_at AS completedAt,daily_reminder_enabled AS dailyReminderEnabled FROM user_profiles WHERE user_id=?').bind(userId).first<OnboardingProfile>();
   }
   async function getOrCreate(identity: Identity, legacyAccount = false) {
     await ensure();
     const name = (identity.fullName || identity.email.split('@')[0] || 'Bear').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 60).trim() || 'Bear';
-    await db.prepare(`INSERT INTO user_profiles (user_id,name,onboarding_step,onboarding_completed_at)
-      VALUES (?,?,?,CASE WHEN ? THEN NOW() ELSE NULL END) ON CONFLICT DO NOTHING`).bind(identity.userId, name, legacyAccount ? 3 : 0, legacyAccount).run();
+    await db.prepare(`INSERT INTO user_profiles (user_id,name,email,onboarding_step,onboarding_completed_at)
+      VALUES (?,?,?,?,CASE WHEN ? THEN NOW() ELSE NULL END)
+      ON CONFLICT (user_id) DO UPDATE SET email=EXCLUDED.email,updated_at=CASE
+        WHEN user_profiles.email IS DISTINCT FROM EXCLUDED.email THEN NOW() ELSE user_profiles.updated_at END`)
+      .bind(identity.userId, name, identity.email, legacyAccount ? 3 : 0, legacyAccount).run();
     return (await get(identity.userId))!;
   }
   async function save(userId: string, input: unknown) {
@@ -54,5 +60,14 @@ export function createOnboardingStore(db: DB) {
     if (!row) throw new Error('Sign in again to update your profile.');
     return row;
   }
-  return { get, getOrCreate, save, updateName };
+  async function updateDailyReminder(userId: string, enabled: unknown) {
+    if (typeof enabled !== 'boolean') throw new Error('Choose whether to receive daily reminders.');
+    await ensure();
+    const row = await db.prepare(`UPDATE user_profiles SET daily_reminder_enabled=?,updated_at=NOW()
+      WHERE user_id=? RETURNING name,onboarding_step AS step,onboarding_completed_at AS completedAt,daily_reminder_enabled AS dailyReminderEnabled`)
+      .bind(enabled, userId).first<OnboardingProfile>();
+    if (!row) throw new Error('Sign in again to update reminders.');
+    return row;
+  }
+  return { ensure, get, getOrCreate, save, updateName, updateDailyReminder };
 }

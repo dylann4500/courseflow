@@ -11,6 +11,12 @@ export function calendarDateKey(value: string | Date): string {
   return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)!.value).join('-');
 }
 
+export function isPastDeadline(dueAt: string, currentTime: string | Date): boolean {
+  const due = new Date(dueAt).getTime();
+  const now = new Date(currentTime).getTime();
+  return Number.isFinite(due) && Number.isFinite(now) && due < now;
+}
+
 // UTC is used only for arithmetic on civil dates, never to interpret a deadline.
 export function civilDate(key: string): Date { return new Date(`${key}T00:00:00Z`); }
 export function shiftDays(key: string, amount: number): string {

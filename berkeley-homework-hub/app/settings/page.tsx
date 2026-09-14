@@ -10,5 +10,5 @@ export default async function SettingsPage() {
   const user = await getChatGPTUser();
   if (!user) redirect(chatGPTSignInPath('/settings'));
   const [profile, calendar] = await Promise.all([loadUserProfile(user), googleCalendarStatus(user.userId)]);
-  return <SettingsClient name={profile.name} email={user.email} calendar={calendar} />;
+  return <SettingsClient name={profile.name} email={user.email} dailyReminderEnabled={profile.dailyReminderEnabled} calendar={calendar} />;
 }

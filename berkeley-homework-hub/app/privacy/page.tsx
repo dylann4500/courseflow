@@ -17,7 +17,7 @@ export default function PrivacyPage() {
     <section>
       <h2>Information Courseflow collects</h2>
       <h3>Google account information</h3>
-      <p>When you sign in with Google, Courseflow receives your Google account identifier, verified email address, and profile name. Courseflow uses this information to create and secure your account, display your name, and keep different users’ data separate.</p>
+      <p>When you sign in with Google, Courseflow receives your Google account identifier, verified email address, and profile name. Courseflow uses this information to create and secure your account, display your name, keep different users’ data separate, and send enabled assignment reminders.</p>
       <h3>Google Calendar information</h3>
       <p>If you separately connect Google Calendar, Courseflow requests the <code>calendar.events</code> permission and offline access. This permission can technically allow the app to view and edit events on calendars you can access. Courseflow uses it only on your primary calendar to find events marked as created by Courseflow and to create, update, or remove those Courseflow-managed assignment events. Courseflow does not use unrelated calendar events, attendees, or event content.</p>
       <h3>Course and assignment information</h3>
@@ -40,7 +40,7 @@ export default function PrivacyPage() {
 
     <section>
       <h2>How information is stored and shared</h2>
-      <p>Account, coursework, and integration records are stored in Courseflow’s hosted database. Google refresh tokens and bCourses feed URLs are encrypted before storage, and browser-extension connection keys are stored as hashes. Information is disclosed only as needed to operate the service: to Google for sign-in and Calendar actions you request, and to infrastructure providers such as the application host and database provider acting on Courseflow’s behalf. Courseflow may also disclose information when required by law or to protect users and the service.</p>
+      <p>Account, coursework, and integration records are stored in Courseflow’s hosted database. Google refresh tokens and bCourses feed URLs are encrypted before storage, and browser-extension connection keys are stored as hashes. Information is disclosed only as needed to operate the service: to Google for sign-in and Calendar actions you request, to the email delivery provider for enabled assignment reminders, and to infrastructure providers such as the application host and database provider acting on Courseflow’s behalf. Courseflow may also disclose information when required by law or to protect users and the service.</p>
       <p>Courseflow does not transfer Google user data to data brokers, advertising platforms, or unrelated third parties.</p>
     </section>
 
@@ -56,6 +56,7 @@ export default function PrivacyPage() {
         <li>You can disconnect Google Calendar in Courseflow settings. This removes the stored Google refresh token and stops future calendar updates; events already placed on your calendar may remain.</li>
         <li>You can revoke Courseflow’s access at any time from your Google Account permissions.</li>
         <li>You can remove bCourses and browser-extension connections from Courseflow.</li>
+        <li>You can turn daily assignment emails on or off in Courseflow settings.</li>
         <li>For access or deletion requests, contact the Courseflow operator through the <a href="https://github.com/dylann4500/dn-b" target="_blank" rel="noreferrer">project repository</a>. Do not post private account information in a public issue.</li>
       </ul>
     </section>

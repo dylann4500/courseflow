@@ -55,6 +55,14 @@ export function ensureSchema() {
         status TEXT DEFAULT 'available' NOT NULL, created_at TEXT NOT NULL
       )`),
       database.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_integrations_user_provider ON integrations(user_id, provider)'),
+      database.prepare(`CREATE TABLE IF NOT EXISTS course_requests (
+        id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT DEFAULT '' NOT NULL,
+        instructor TEXT DEFAULT '' NOT NULL, section TEXT DEFAULT '' NOT NULL, website TEXT,
+        status TEXT DEFAULT 'searching' NOT NULL, source_url TEXT, platform TEXT, message TEXT DEFAULT '' NOT NULL,
+        evidence_urls TEXT DEFAULT '[]' NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`),
+      database.prepare('CREATE INDEX IF NOT EXISTS idx_course_requests_user_created ON course_requests(user_id, created_at)'),
+      database.prepare('CREATE INDEX IF NOT EXISTS idx_course_requests_code_status ON course_requests(code, status)'),
       database.prepare(`CREATE TABLE IF NOT EXISTS calendar_feeds (
         token TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
         last_accessed_at TEXT, revoked_at TEXT
@@ -202,6 +210,19 @@ export async function addCourse(userId: string, input: { catalogId?: string; cod
       matched?.instructor ?? 'Not listed', matched?.platform ?? 'Course website',
       'Fall 2026', matched?.accent ?? (code.includes('MATH') ? 'gold' : 'blue'), matched?.availability === 'reference' ? 'reference' : matched?.availability === 'pending' ? 'pending' : 'ready', null, now,
     ).run();
+  return loadDashboard(userId);
+}
+
+export async function acceptDiscoveredCourse(userId: string, input: { code: string; name?: string; instructor?: string }, source: {
+  sourceUrl: string; platform?: string; assignments: ScrapedAssignment[];
+}) {
+  const added = await addCourse(userId, { code: input.code, name: input.name?.trim() || input.code, sourceUrl: source.sourceUrl });
+  const course = added.courses.find(item => normalizeCourseCode(item.code) === normalizeCourseCode(input.code));
+  if (!course) throw new Error('The discovered class could not be saved.');
+  const now = new Date().toISOString();
+  await db().prepare(`UPDATE courses SET instructor = ?, platform = ?, sync_status = 'verified', last_synced_at = ?
+    WHERE id = ? AND user_id = ?`).bind(input.instructor?.trim() || 'Not listed', source.platform || 'Public course website', now, course.id, userId).run();
+  await reconcileCourseAssignments(userId, course.id, source.assignments, { sourceType: course.sourceType, sourceUrl: source.sourceUrl });
   return loadDashboard(userId);
 }
 

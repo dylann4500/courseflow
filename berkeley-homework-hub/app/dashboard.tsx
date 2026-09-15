@@ -1,7 +1,7 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import type { AssignmentRecord, CourseRecord, DashboardData } from '../lib/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AssignmentRecord, CourseRecord, CourseRequestInput, CourseRequestResult, DashboardData } from '../lib/types';
 import { COURSE_CATALOG, catalogBySourceType, courseSyncLabel, type CatalogCourse } from '../lib/course-catalog';
 import CoursePicker from './course-picker';
 import BcoursesConnection from './bcourses-connection';
@@ -209,24 +209,26 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
     else setToast('That change could not be saved.');
   };
 
-  const addClass = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const requestClass = async (input: CourseRequestInput): Promise<CourseRequestResult> => {
     if (!signedIn) {
       setModal(null);
       setToast('Sign in to connect and securely save a class.');
-      return;
+      return { status: 'not_found', message: 'Sign in to request and save a class.', evidenceUrls: [] };
     }
-    const form = new FormData(event.currentTarget);
     try {
-      const response = await fetch('/api/courses', {
+      const response = await fetch('/api/course-requests', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: form.get('code'), name: form.get('name'), sourceUrl: form.get('sourceUrl') }),
+        body: JSON.stringify(input),
       });
-      const result = await response.json();
-      if (response.ok) {
-        setData(result); setModal(null); setToast('Class connected. Syncing its assignment page next.'); void syncNow(true);
-      } else setToast(result.error ?? 'Could not connect that class.');
-    } catch { setToast('Could not reach Courseflow. Please try adding the class again.'); }
+      const result = await response.json() as CourseRequestResult & { error?: string };
+      if (!response.ok) throw new Error(result.error ?? 'Could not search for that class.');
+      if (result.data) { setData(result.data); setCourseFilter('all'); setModal(null); setToast(result.message); }
+      return result;
+    } catch (issue) {
+      const message = issue instanceof Error ? issue.message : 'Could not reach Courseflow. Please try again.';
+      setToast(message);
+      return { status: 'not_found', message, evidenceUrls: [] };
+    }
   };
 
   const exportCalendar = () => {
@@ -373,7 +375,7 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
       </section>
 
       {modal && <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
-        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onCustomSubmit={addClass} onBcourses={() => setModal('bcourses')} /> : modal === 'bcourses' ? <BcoursesConnection courses={data.courses} signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} onUpdate={(updated, message) => { setData(updated); setCourseFilter('all'); setToast(message); }} /> : modal === 'extension' ? <ExtensionConnection signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} /> :
+        {modal === 'add' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addKnownClass} onRequest={requestClass} onBcourses={() => setModal('bcourses')} onGradescope={() => setModal('extension')} /> : modal === 'bcourses' ? <BcoursesConnection courses={data.courses} signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} onUpdate={(updated, message) => { setData(updated); setCourseFilter('all'); setToast(message); }} /> : modal === 'extension' ? <ExtensionConnection signedIn={signedIn} signInPath={signInPath} onClose={() => setModal(null)} /> :
         <section className="modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title"><button className="modal-close" onClick={() => setModal(null)} aria-label="Close">×</button><span className="modal-icon">↻</span><p className="section-kicker">SYNC & INTEGRATIONS</p><h2 id="sync-title">Everything stays current.</h2><p className="modal-lede">Authorize Courseflow once to add, update, and remove assignment events on your primary Google Calendar.</p><div className="integration-list"><button onClick={() => setModal('bcourses')}><span className="integration-logo blue">bC</span><div><strong>Connect / manage bCourses</strong><small>Import private assignment deadlines from your calendar feed</small></div><span>→</span></button><button onClick={() => setModal('extension')}><span className="integration-logo purple">G</span><div><strong>Connect Gradescope extension</strong><small>Import deadlines visible in your signed-in course pages</small></div><span>→</span></button><button onClick={() => void syncNow()}><span className="integration-logo blue">↻</span><div><strong>{syncing ? 'Syncing course pages…' : 'Sync all classes now'}</strong><small>{data.courses.length} connected sources</small></div><span>→</span></button><button onClick={() => googleConnected ? void syncGoogle() : connectGoogleCalendar()} disabled={connectingCalendar}><span className="integration-logo multi">17</span><div><strong>{connectingCalendar ? 'Opening Google…' : googleConnected ? 'Sync Google Calendar' : googleNeedsReconnect ? 'Reconnect Google Calendar' : 'Connect Google Calendar'}</strong><small>{googleConnected ? `${googleEmail ?? 'Google account'} · OAuth connected` : googleNeedsReconnect ? 'Google access expired—approve Calendar again' : googleConfigured ? 'Sign in with Google and allow calendar events' : 'OAuth app setup required'}</small></div><span>{googleConnected ? '↻' : '→'}</span></button>{googleConnected ? <button onClick={() => void disconnectGoogle()}><span className="integration-logo red">×</span><div><strong>Disconnect Google Calendar</strong><small>Revoke access and stop future updates</small></div><span>→</span></button> : null}<button onClick={exportCalendar}><span className="integration-logo blue">↓</span><div><strong>Download calendar file</strong><small>One-time Apple / iCalendar export</small></div><span>↓</span></button></div></section>}
       </div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}

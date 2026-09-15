@@ -43,6 +43,26 @@ export const integrations = sqliteTable('integrations', {
   createdAt: text('created_at').notNull(),
 }, (table) => [uniqueIndex('idx_integrations_user_provider').on(table.userId, table.provider)]);
 
+export const courseRequests = sqliteTable('course_requests', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  code: text('code').notNull(),
+  name: text('name').notNull().default(''),
+  instructor: text('instructor').notNull().default(''),
+  section: text('section').notNull().default(''),
+  website: text('website'),
+  status: text('status').notNull().default('searching'),
+  sourceUrl: text('source_url'),
+  platform: text('platform'),
+  message: text('message').notNull().default(''),
+  evidenceUrls: text('evidence_urls').notNull().default('[]'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  index('idx_course_requests_user_created').on(table.userId, table.createdAt),
+  index('idx_course_requests_code_status').on(table.code, table.status),
+]);
+
 export const calendarFeeds = sqliteTable('calendar_feeds', {
   token: text('token').primaryKey(),
   userId: text('user_id').notNull(),

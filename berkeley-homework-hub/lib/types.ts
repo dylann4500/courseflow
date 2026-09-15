@@ -37,3 +37,14 @@ export type DashboardData = {
 };
 
 export type SyncNotification = { id: string; kind: string; courseCode: string; title: string; message: string; createdAt: string };
+
+export type CourseRequestResult = {
+  status: 'found' | 'bcourses' | 'gradescope' | 'not_found';
+  message: string;
+  sourceUrl?: string;
+  platform?: string;
+  evidenceUrls: string[];
+  data?: DashboardData;
+};
+
+export type CourseRequestInput = { code: string; name?: string; instructor?: string; section?: string; website?: string };

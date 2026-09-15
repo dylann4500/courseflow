@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { OnboardingProfile } from '../lib/onboarding-store';
-import type { DashboardData } from '../lib/types';
+import type { CourseRequestInput, CourseRequestResult, DashboardData } from '../lib/types';
 import type { CatalogCourse } from '../lib/course-catalog';
 import CoursePicker from './course-picker';
 import BcoursesConnection from './bcourses-connection';
@@ -77,9 +77,19 @@ export default function Onboarding({ profile, email, initialData, initialStep, c
     finally { setBusy(false); }
   };
   const addPreset = (course: CatalogCourse) => addClass({ catalogId: course.id });
-  const addCustom = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); const form = new FormData(event.currentTarget);
-    await addClass({ code: String(form.get('code')), name: String(form.get('name')), sourceUrl: String(form.get('sourceUrl')) });
+  const requestClass = async (input: CourseRequestInput): Promise<CourseRequestResult> => {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/course-requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+      const result = await response.json() as CourseRequestResult & { error?: string };
+      if (!response.ok) throw new Error(result.error || 'Could not search for that class.');
+      if (result.data) { setData(result.data); setModal(null); setMessage(result.message); }
+      return result;
+    } catch (issue) {
+      const message = issue instanceof Error ? issue.message : 'Could not reach Courseflow.';
+      setError(message);
+      return { status: 'not_found', message, evidenceUrls: [] };
+    } finally { setBusy(false); }
   };
   const remove = async (id: string) => {
     setBusy(true); setError('');
@@ -110,6 +120,6 @@ export default function Onboarding({ profile, email, initialData, initialStep, c
         {step === 3 && <><p className="onboarding-lede">{tour[tourIndex].copy}</p><div className="setup-tour-example" aria-label="Illustrative example"><span>{tour[tourIndex].icon}</span><small>{tour[tourIndex].label}</small><strong>{tour[tourIndex].sample}</strong><p>{tour[tourIndex].tip}</p></div><div className="setup-tour-pages" aria-label="Tour pages">{tour.map((item, index) => <button key={item.title} aria-label={`Tour tip ${index + 1}`} aria-pressed={tourIndex === index} onClick={() => setTourIndex(index)} />)}</div><div className="setup-summary"><strong>Your starting point</strong><span>{data.courses.length} classes · {data.assignments.length} imported deadlines · {calendar.connected ? 'Google Calendar connected' : 'Calendar not connected'}</span>{!data.courses.length && <small>Your dashboard will start empty. Use Add class whenever you’re ready.</small>}</div><div className="onboarding-actions"><button className="setup-back" disabled={busy} onClick={() => tourIndex ? setTourIndex(tourIndex - 1) : void move(2)}>← Back</button>{tourIndex < tour.length - 1 ? <><button className="setup-back" disabled={busy} onClick={() => void move(3, true)}>Skip tour</button><button className="primary-button" onClick={() => setTourIndex(tourIndex + 1)}>Next tip →</button></> : <button className="primary-button" disabled={busy} onClick={() => void move(3, true)}>{busy ? 'Saving…' : 'Open my dashboard →'}</button>}</div></>}
       </section>
     </div>
-    {modal && <div className="modal-layer" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null); }}>{modal === 'catalog' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addPreset} onCustomSubmit={addCustom} onBcourses={() => setModal('bcourses')} /> : <BcoursesConnection courses={data.courses} signedIn signInPath="/" onClose={() => setModal(null)} onUpdate={(latest, notice) => { setData(latest); setMessage(notice); }} />}</div>}
+    {modal && <div className="modal-layer" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null); }}>{modal === 'catalog' ? <CoursePicker courses={data.courses} onClose={() => setModal(null)} onAdd={addPreset} onRequest={requestClass} onBcourses={() => setModal('bcourses')} /> : <BcoursesConnection courses={data.courses} signedIn signInPath="/" onClose={() => setModal(null)} onUpdate={(latest, notice) => { setData(latest); setMessage(notice); }} />}</div>}
   </main>;
 }

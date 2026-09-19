@@ -2,6 +2,7 @@ import type { database } from './database';
 export type OnboardingProfile = {
   name: string; step: number; completedAt: string | null; dailyReminderEnabled: boolean;
   voiceReminderEnabled: boolean; phoneNumber: string; voiceReminderTime: string; phoneVerified: boolean;
+  reminderAnnouncementDismissed: boolean;
 };
 type Identity = { userId: string; fullName: string | null; email: string };
 type DB = ReturnType<typeof database>;
@@ -27,6 +28,7 @@ export function createOnboardingStore(db: DB) {
       user_id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT,daily_reminder_enabled BOOLEAN NOT NULL DEFAULT TRUE,onboarding_step INTEGER NOT NULL DEFAULT 0,
       voice_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE,phone_number_e164 TEXT,voice_reminder_time TEXT NOT NULL DEFAULT '20:30',
       phone_verified_at TIMESTAMPTZ,
+      reminder_announcement_dismissed_at TIMESTAMPTZ,
       onboarding_completed_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`).run().then(async () => {
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS email TEXT').run();
@@ -35,6 +37,7 @@ export function createOnboardingStore(db: DB) {
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS phone_number_e164 TEXT').run();
       await db.prepare("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS voice_reminder_time TEXT NOT NULL DEFAULT '20:30'").run();
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS phone_verified_at TIMESTAMPTZ').run();
+      await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS reminder_announcement_dismissed_at TIMESTAMPTZ').run();
       await db.prepare(`UPDATE user_profiles SET phone_verified_at=NOW() WHERE phone_verified_at IS NULL
         AND voice_reminder_enabled=TRUE AND phone_number_e164 IS NOT NULL AND phone_number_e164<>''`).run();
     }).then(() => undefined).catch(error => { schemas.delete(db); throw error; }));
@@ -45,7 +48,8 @@ export function createOnboardingStore(db: DB) {
     return db.prepare(`SELECT name,onboarding_step AS step,onboarding_completed_at AS completedAt,
       daily_reminder_enabled AS dailyReminderEnabled,voice_reminder_enabled AS voiceReminderEnabled,
       COALESCE(phone_number_e164,'') AS phoneNumber,voice_reminder_time AS voiceReminderTime,
-      (phone_verified_at IS NOT NULL) AS phoneVerified
+      (phone_verified_at IS NOT NULL) AS phoneVerified,
+      (reminder_announcement_dismissed_at IS NOT NULL) AS reminderAnnouncementDismissed
       FROM user_profiles WHERE user_id=?`).bind(userId).first<OnboardingProfile>();
   }
   async function getOrCreate(identity: Identity, legacyAccount = false) {
@@ -108,5 +112,13 @@ export function createOnboardingStore(db: DB) {
     if (!row) throw new Error('Sign in again to update call reminders.');
     return row;
   }
-  return { ensure, get, getOrCreate, save, updateName, updateDailyReminder, updateVoiceReminder };
+  async function dismissReminderAnnouncement(userId: string) {
+    await ensure();
+    const row = await db.prepare(`UPDATE user_profiles SET reminder_announcement_dismissed_at=COALESCE(reminder_announcement_dismissed_at,NOW()),updated_at=NOW()
+      WHERE user_id=? RETURNING (reminder_announcement_dismissed_at IS NOT NULL) AS reminderAnnouncementDismissed`)
+      .bind(userId).first<{ reminderAnnouncementDismissed: boolean }>();
+    if (!row) throw new Error('Sign in again to dismiss this update.');
+    return row;
+  }
+  return { ensure, get, getOrCreate, save, updateName, updateDailyReminder, updateVoiceReminder, dismissReminderAnnouncement };
 }

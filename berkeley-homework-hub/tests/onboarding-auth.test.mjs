@@ -56,6 +56,15 @@ test('setup can finish without integrations and does not change another account'
   await assert.rejects(store.save('not-registered', { name: 'Bad', step: 3, complete: true }), /Sign in/);
 });
 
+test('the reminders update is dismissible per account', async () => {
+  await store.getOrCreate(identity); await store.getOrCreate({ ...identity, userId: 'google:bob' });
+  assert.equal((await store.get(identity.userId)).reminderAnnouncementDismissed, false);
+  const result = await store.dismissReminderAnnouncement(identity.userId);
+  assert.equal(result.reminderAnnouncementDismissed, true);
+  assert.equal((await store.get(identity.userId)).reminderAnnouncementDismissed, true);
+  assert.equal((await store.get('google:bob')).reminderAnnouncementDismissed, false);
+});
+
 test('setup input validation rejects empty, oversized, malformed, and invalid step values', () => {
   for (const value of [null, [], {}, { name: '', step: 0, complete: false }, { name: 'a'.repeat(61), step: 1, complete: false }, { name: 'A\nB', step: 0, complete: false }, { name: 'A', step: 4, complete: false }, { name: 'A', step: 1.5, complete: false }, { name: 'A', step: 0, complete: 'yes' }]) assert.throws(() => validateOnboardingUpdate(value));
   assert.deepEqual(validateOnboardingUpdate({ name: '  李  ', step: 1, complete: false }), { name: '李', step: 1, complete: false });

@@ -34,6 +34,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
       signInPath={chatGPTSignInPath('/')}
       currentTime={new Date().toISOString()}
       initialPanel={params.panel === 'sync' ? 'sync' : params.panel === 'extension' ? 'extension' : null}
+      showReminderAnnouncement={Boolean(user && profile && !profile.phoneVerified && !profile.reminderAnnouncementDismissed)}
     />
   );
 }

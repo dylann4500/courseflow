@@ -20,6 +20,7 @@ type Props = {
   signInPath: string;
   currentTime: string;
   initialPanel?: 'sync' | 'extension' | null;
+  showReminderAnnouncement?: boolean;
 };
 
 const BERKELEY_TIME_ZONE = 'America/Los_Angeles';
@@ -72,7 +73,7 @@ function buildPreviewCalendar(data: DashboardData) {
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Courseflow//EN', events, 'END:VCALENDAR'].join('\r\n');
 }
 
-export default function Dashboard({ initialData, displayName, email, signedIn, signInPath, currentTime, initialPanel = null }: Props) {
+export default function Dashboard({ initialData, displayName, email, signedIn, signInPath, currentTime, initialPanel = null, showReminderAnnouncement = false }: Props) {
   const [data, setData] = useState(initialData);
   const [query, setQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState('all');
@@ -88,9 +89,21 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
   const [googleEmail, setGoogleEmail] = useState<string | null>(null);
   const [googleNeedsReconnect, setGoogleNeedsReconnect] = useState(false);
   const [toast, setToast] = useState('');
+  const [reminderAnnouncementVisible, setReminderAnnouncementVisible] = useState(showReminderAnnouncement);
   const searchRef = useRef<HTMLInputElement>(null);
   const syncRequest = useRef(false);
   const firstName = displayName.split(/[\s@]/)[0] || 'Bear';
+
+  const dismissReminderAnnouncement = async () => {
+    setReminderAnnouncementVisible(false);
+    try {
+      const response = await fetch('/api/settings/reminder-announcement', { method: 'POST' });
+      if (!response.ok) throw new Error('Dismissal was not saved');
+    } catch {
+      setReminderAnnouncementVisible(true);
+      setToast('Could not dismiss the reminders update. Please try again.');
+    }
+  };
 
   const syncNow = useCallback(async (quiet = false, automatic = false) => {
     if (!signedIn || syncRequest.current) return;
@@ -334,6 +347,12 @@ export default function Dashboard({ initialData, displayName, email, signedIn, s
             <div><strong>Find your Fall 2026 class</strong><small>{new Set(COURSE_CATALOG.map((course) => course.code)).size} courses reviewed · search by course, instructor, or subject</small></div>
             <a href="#courses">Review sources <span>→</span></a>
           </aside>
+
+          {reminderAnnouncementVisible && <aside className="reminder-announcement" aria-labelledby="reminder-announcement-title">
+            <span className="reminder-announcement-icon" aria-hidden="true">☎</span>
+            <div><span className="reminder-announcement-new">NEW</span><strong id="reminder-announcement-title">Morning emails. Nightly homework calls.</strong><p>Courseflow can email your daily plan and call in the evening with assignments due soon. Verify your number once, then choose the reminders that work for you.</p></div>
+            <div className="reminder-announcement-actions"><Link href="/settings">Set up reminders <span>→</span></Link><button type="button" onClick={() => void dismissReminderAnnouncement()}>Not now</button></div>
+          </aside>}
 
           {!signedIn && <aside className="signin-banner"><div><strong>Your preview is ready.</strong><span>Sign in once to keep classes, completion status, and sync history across devices.</span></div><a href={signInPath}>Sign in securely <span>→</span></a></aside>}
           {signedIn && <SyncUpdates data={data} onRead={(notifications, updates) => setData(current => ({ ...current, notifications, updates }))} />}

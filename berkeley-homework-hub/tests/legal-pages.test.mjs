@@ -19,7 +19,8 @@ test('privacy policy accurately covers Google data and Limited Use', () => {
     assert.ok(privacy.includes(disclosure), `missing privacy disclosure: ${disclosure}`);
   }
   assert.match(privacy, /Google API Services User Data Policy/);
-  assert.match(privacy, /Telnyx so its AI assistant can place and conduct the check-in/);
+  assert.match(privacy, /sends your name and upcoming assignment details so its AI assistant can place and conduct the check-in/);
+  assert.match(privacy, /one-time SMS verification code/);
   assert.doesNotMatch(privacy, /uses Twilio|sends your name and upcoming assignment details to OpenAI/);
 });
 

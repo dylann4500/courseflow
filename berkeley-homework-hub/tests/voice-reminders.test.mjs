@@ -1,7 +1,7 @@
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
-import { chooseCallSlot, createVoiceReminderService, pacificDateKey } from '../lib/voice-reminders.ts';
+import { chooseCallSlot, createVoiceReminderService, openingAssignmentSummary, pacificDateKey } from '../lib/voice-reminders.ts';
 
 const pg = new PGlite();
 class Query {
@@ -17,7 +17,7 @@ const keys = ['TELNYX_API_KEY', 'TELNYX_ASSISTANT_ID', 'TELNYX_FROM_NUMBER'];
 const original = Object.fromEntries(keys.map(key => [key, process.env[key]]));
 
 before(async () => {
-  await pg.exec(`CREATE TABLE user_profiles (user_id TEXT PRIMARY KEY,name TEXT NOT NULL,voice_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE,phone_number_e164 TEXT,voice_reminder_time TEXT NOT NULL DEFAULT '20:30');
+  await pg.exec(`CREATE TABLE user_profiles (user_id TEXT PRIMARY KEY,name TEXT NOT NULL,voice_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE,phone_number_e164 TEXT,voice_reminder_time TEXT NOT NULL DEFAULT '20:30',phone_verified_at TIMESTAMPTZ);
     CREATE TABLE courses (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,code TEXT NOT NULL);
     CREATE TABLE assignments (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,course_id TEXT NOT NULL,title TEXT NOT NULL,due_at TEXT NOT NULL,status TEXT NOT NULL,due_date_only BOOLEAN NOT NULL DEFAULT FALSE,due_note TEXT NOT NULL DEFAULT '',source_url TEXT);`);
 });
@@ -45,7 +45,7 @@ test('Pacific call slots remain correct through daylight saving changes and avoi
 });
 
 test('nightly service schedules an opted-in user once with assignment context', async () => {
-  await pg.exec(`INSERT INTO user_profiles VALUES ('u1','Alice',TRUE,'+15105550101','20:30');
+  await pg.exec(`INSERT INTO user_profiles VALUES ('u1','Alice',TRUE,'+15105550101','20:30','2026-09-18T00:00:00Z');
     INSERT INTO courses VALUES ('c1','u1','CS 61A');
     INSERT INTO assignments VALUES ('a1','u1','c1','Secret Project','2026-09-20T06:59:00Z','open',FALSE,'','https://example.com/private');`);
   const requests = [];
@@ -63,8 +63,20 @@ test('nightly service schedules an opted-in user once with assignment context', 
   assert.equal(requests[0].body.telnyx_agent_target, '+15105550100');
   assert.equal(requests[0].body.scheduled_at_fixed_datetime, '2026-09-19T03:30:00.000Z');
   assert.match(requests[0].body.dynamic_variables.assignments_json, /Secret Project/);
+  assert.match(requests[0].body.dynamic_variables.opening_summary, /CS 61A Secret Project, due Saturday, Sep 19 at 11:59 PM/);
   assert.doesNotMatch(requests[0].body.dynamic_variables.assignments_json, /example\.com/);
   assert.match(requests[0].headers['idempotency-key'], /^courseflow-[a-f0-9]{32}$/);
+});
+
+test('opening summary immediately names the nearest assignments and limits the spoken list', () => {
+  const assignments = Array.from({ length: 4 }, (_, index) => ({
+    userId: 'u1', courseCode: `CLASS ${index + 1}`, title: `Assignment ${index + 1}`,
+    dueAt: `2026-09-${22 + index}T06:59:00Z`, dueDateOnly: false, dueNote: '', sourceUrl: null,
+  }));
+  const summary = openingAssignmentSummary(assignments, '2026-09-21');
+  assert.match(summary, /CLASS 1 Assignment 1, due tonight at 11:59 PM/);
+  assert.match(summary, /plus 1 more$/);
+  assert.doesNotMatch(summary, /Assignment 4/);
 });
 
 test('nightly service stays inert when the free provider is not configured', async () => {

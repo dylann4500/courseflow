@@ -3,12 +3,15 @@ import { COURSEFLOW_VOICE_AGENT_GREETING, COURSEFLOW_VOICE_AGENT_INSTRUCTIONS } 
 const apiKey = process.env.TELNYX_API_KEY?.trim();
 if (!apiKey) throw new Error('Set TELNYX_API_KEY before running npm run voice:setup.');
 
-const response = await fetch('https://api.telnyx.com/v2/ai/assistants', {
+const existingAssistantId = process.env.TELNYX_ASSISTANT_ID?.trim();
+const response = await fetch(existingAssistantId
+  ? `https://api.telnyx.com/v2/ai/assistants/${encodeURIComponent(existingAssistantId)}`
+  : 'https://api.telnyx.com/v2/ai/assistants', {
   method: 'POST',
   headers: {
     authorization: `Bearer ${apiKey}`,
     'content-type': 'application/json',
-    'idempotency-key': 'courseflow-nightly-homework-assistant-v1',
+    ...(!existingAssistantId ? { 'idempotency-key': 'courseflow-nightly-homework-assistant-v2' } : {}),
   },
   body: JSON.stringify({
     name: 'CourseFlow nightly homework check-in',
@@ -25,6 +28,7 @@ const response = await fetch('https://api.telnyx.com/v2/ai/assistants', {
       student_name: 'there',
       assignments_json: '[]',
       assignment_count: '0',
+      opening_summary: 'No assignments are due soon.',
       call_date: 'today',
       timezone: 'America/Los_Angeles',
     },
@@ -43,5 +47,5 @@ if (!response.ok || !assistantId) {
   throw new Error(detail || `Telnyx returned ${response.status}.`);
 }
 
-console.log('CourseFlow voice assistant is ready. Add this server-side environment variable:');
-console.log(`TELNYX_ASSISTANT_ID=${assistantId}`);
+console.log(existingAssistantId ? `CourseFlow voice assistant ${assistantId} was updated.` : 'CourseFlow voice assistant is ready. Add this server-side environment variable:');
+if (!existingAssistantId) console.log(`TELNYX_ASSISTANT_ID=${assistantId}`);

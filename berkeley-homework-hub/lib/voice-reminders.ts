@@ -67,9 +67,29 @@ function voiceVariables(recipient: Recipient, assignments: Assignment[], dateKey
     student_name: recipient.name.slice(0, 100),
     assignments_json: JSON.stringify(safeAssignments).slice(0, 20_000),
     assignment_count: String(safeAssignments.length),
+    opening_summary: openingAssignmentSummary(assignments, dateKey),
     call_date: dateKey,
     timezone: TIME_ZONE,
   };
+}
+
+function speechText(value: string, limit: number) {
+  return value.replace(/[{}\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
+}
+
+export function openingAssignmentSummary(assignments: Assignment[], dateKey: string) {
+  const dateKeyFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const dateFormatter = new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, weekday: 'long', month: 'short', day: 'numeric' });
+  const timeFormatter = new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit' });
+  const listed = assignments.slice(0, 3).map(assignment => {
+    const due = new Date(assignment.dueAt);
+    const dueDateKey = Number.isFinite(due.getTime()) ? dateKeyFormatter.format(due) : '';
+    const day = dueDateKey === dateKey ? 'tonight' : Number.isFinite(due.getTime()) ? dateFormatter.format(due) : 'soon';
+    const deadline = assignment.dueDateOnly || !Number.isFinite(due.getTime()) ? day : `${day} at ${timeFormatter.format(due)}`;
+    return `${speechText(assignment.courseCode, 30)} ${speechText(assignment.title, 120)}, due ${deadline}`;
+  });
+  if (assignments.length > listed.length) listed.push(`plus ${assignments.length - listed.length} more`);
+  return listed.join('; ');
 }
 
 export function createVoiceReminderService(
@@ -95,7 +115,8 @@ export function createVoiceReminderService(
     if (!provider) return { configured: false, sent: 0, failed: 0, skipped: 0 };
     await ensure();
     const recipients = await db.prepare(`SELECT user_id AS userId,name,phone_number_e164 AS phoneNumber,voice_reminder_time AS reminderTime
-      FROM user_profiles WHERE voice_reminder_enabled=TRUE AND phone_number_e164 IS NOT NULL AND phone_number_e164<>'' ORDER BY user_id`).all<Recipient>();
+      FROM user_profiles WHERE voice_reminder_enabled=TRUE AND phone_verified_at IS NOT NULL
+      AND phone_number_e164 IS NOT NULL AND phone_number_e164<>'' ORDER BY user_id`).all<Recipient>();
     const assignmentRows = await db.prepare(`SELECT a.user_id AS userId,a.title,c.code AS courseCode,a.due_at AS dueAt,
       a.due_date_only AS dueDateOnly,a.due_note AS dueNote,a.source_url AS sourceUrl
       FROM assignments a JOIN courses c ON c.id=a.course_id WHERE a.status='open' ORDER BY a.user_id,a.due_at,a.id`).all<Assignment>();

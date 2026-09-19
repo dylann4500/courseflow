@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     return Response.json({
       name: profile.name, dailyReminderEnabled: profile.dailyReminderEnabled,
       voiceReminderEnabled: profile.voiceReminderEnabled, phoneNumber: profile.phoneNumber,
-      voiceReminderTime: profile.voiceReminderTime,
+      voiceReminderTime: profile.voiceReminderTime, phoneVerified: profile.phoneVerified,
     }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : 'Could not save settings.' }, { status: 400 });

@@ -25,14 +25,32 @@ Outbound conversational call at the selected evening time
 ```
 
 The daily planner creates no event when the user has no upcoming open work, has
-disabled voice reminders, has no valid destination number, every evening slot
+disabled voice reminders, has no verified destination number, every evening slot
 is busy, or today's call was already scheduled. The database uniqueness key
 `(user_id, call_date)` and the Telnyx idempotency key protect against duplicate
 calls.
 
 Assignment context is sent to Telnyx as per-call dynamic variables. Source URLs
 are deliberately excluded. Course names, assignment titles, deadline fields,
-and notes are treated as untrusted reference data by the assistant prompt.
+and notes are treated as untrusted reference data by the assistant prompt. A
+short, sanitized `opening_summary` is also generated for the fixed greeting so
+the call immediately names the three nearest assignments before asking about the
+soonest one.
+
+## Phone verification flow
+
+Production users verify their destination entirely inside Courseflow Settings:
+
+1. Enter an E.164 mobile number and choose a preferred call time.
+2. Courseflow asks Telnyx to send a one-time SMS code.
+3. Enter the code and choose **Verify & turn on calls**.
+
+Successful verification stores the number and a verification timestamp, then
+enables calls in the same request. The daily planner only selects profiles with
+that timestamp. A one-minute resend cooldown, five-code daily limit, 15-minute
+code lifetime, and five-attempt limit reduce SMS abuse. Existing enabled beta
+numbers are grandfathered by the schema migration because they were manually
+verified before this self-service flow shipped.
 
 ## Configuration
 
@@ -58,8 +76,23 @@ smoke test through the same provider adapter used by production:
 npm run voice:test-call -- +15105551234
 ```
 
-The command is idempotent and prints the assistant ID. The number must be an
-E.164 number owned by the same Telnyx account. The initial local number is paid
+To preview a future check-in with an authenticated dashboard export instead of
+the fallback test assignment:
+
+```bash
+TEST_DASHBOARD_FILE=/path/to/dashboard.json \
+TEST_SIMULATED_NOW=2026-09-22T03:30:00Z \
+TEST_CALL_DATE=2026-09-21 \
+npm run voice:test-call -- +15105551234
+```
+
+The preview includes only assignments that would still be open and due in the
+seven days following the simulated instant. Source URLs are discarded before
+the data is sent to Telnyx.
+
+The command is idempotent and prints the assistant ID. The destination must be
+an E.164 number that Telnyx permits the account to call; limited accounts require
+it to be verified first. The initial local number is paid
 from promotional credit; it is not a permanently free number. The destination
 number and reminder preference are collected per user in CourseFlow Settings.
 
@@ -70,6 +103,8 @@ The relevant code boundaries are:
 - `lib/voice-provider.ts`: the provider interface and Telnyx implementation.
 - `lib/voice-agent-prompt.ts`: the reusable conversation policy provisioned on
   the Telnyx assistant.
+- `lib/phone-verification.ts`: authenticated SMS verification, rate limits, and
+  atomic opt-in after a successful code.
 - `scripts/setup-telnyx-voice.mts`: one-time assistant provisioning.
 - `app/api/cron/voice/route.ts`: authenticated daily planner entry point.
 

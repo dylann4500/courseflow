@@ -1,7 +1,7 @@
 import type { database } from './database';
 export type OnboardingProfile = {
   name: string; step: number; completedAt: string | null; dailyReminderEnabled: boolean;
-  voiceReminderEnabled: boolean; phoneNumber: string; voiceReminderTime: string;
+  voiceReminderEnabled: boolean; phoneNumber: string; voiceReminderTime: string; phoneVerified: boolean;
 };
 type Identity = { userId: string; fullName: string | null; email: string };
 type DB = ReturnType<typeof database>;
@@ -26,6 +26,7 @@ export function createOnboardingStore(db: DB) {
     if (!schemas.has(db)) schemas.set(db, db.prepare(`CREATE TABLE IF NOT EXISTS user_profiles (
       user_id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT,daily_reminder_enabled BOOLEAN NOT NULL DEFAULT TRUE,onboarding_step INTEGER NOT NULL DEFAULT 0,
       voice_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE,phone_number_e164 TEXT,voice_reminder_time TEXT NOT NULL DEFAULT '20:30',
+      phone_verified_at TIMESTAMPTZ,
       onboarding_completed_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`).run().then(async () => {
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS email TEXT').run();
@@ -33,6 +34,9 @@ export function createOnboardingStore(db: DB) {
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS voice_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE').run();
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS phone_number_e164 TEXT').run();
       await db.prepare("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS voice_reminder_time TEXT NOT NULL DEFAULT '20:30'").run();
+      await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS phone_verified_at TIMESTAMPTZ').run();
+      await db.prepare(`UPDATE user_profiles SET phone_verified_at=NOW() WHERE phone_verified_at IS NULL
+        AND voice_reminder_enabled=TRUE AND phone_number_e164 IS NOT NULL AND phone_number_e164<>''`).run();
     }).then(() => undefined).catch(error => { schemas.delete(db); throw error; }));
     await schemas.get(db);
   }
@@ -40,7 +44,8 @@ export function createOnboardingStore(db: DB) {
     await ensure();
     return db.prepare(`SELECT name,onboarding_step AS step,onboarding_completed_at AS completedAt,
       daily_reminder_enabled AS dailyReminderEnabled,voice_reminder_enabled AS voiceReminderEnabled,
-      COALESCE(phone_number_e164,'') AS phoneNumber,voice_reminder_time AS voiceReminderTime
+      COALESCE(phone_number_e164,'') AS phoneNumber,voice_reminder_time AS voiceReminderTime,
+      (phone_verified_at IS NOT NULL) AS phoneVerified
       FROM user_profiles WHERE user_id=?`).bind(userId).first<OnboardingProfile>();
   }
   async function getOrCreate(identity: Identity, legacyAccount = false) {
@@ -89,11 +94,17 @@ export function createOnboardingStore(db: DB) {
     const reminderTime = typeof value.reminderTime === 'string' ? value.reminderTime : '';
     if (!['20:00', '20:30', '21:00'].includes(reminderTime)) throw new Error('Choose 8:00, 8:30, or 9:00 PM Pacific.');
     await ensure();
-    const row = await db.prepare(`UPDATE user_profiles SET voice_reminder_enabled=?,phone_number_e164=?,voice_reminder_time=?,updated_at=NOW()
+    const current = await get(userId);
+    if (value.enabled && (!current?.phoneVerified || current.phoneNumber !== phoneNumber)) {
+      throw new Error('Verify this phone number before turning on nightly calls.');
+    }
+    const row = await db.prepare(`UPDATE user_profiles SET voice_reminder_enabled=?,phone_number_e164=?,voice_reminder_time=?,
+      phone_verified_at=CASE WHEN phone_number_e164=? THEN phone_verified_at ELSE NULL END,updated_at=NOW()
       WHERE user_id=? RETURNING name,onboarding_step AS step,onboarding_completed_at AS completedAt,
       daily_reminder_enabled AS dailyReminderEnabled,voice_reminder_enabled AS voiceReminderEnabled,
-      COALESCE(phone_number_e164,'') AS phoneNumber,voice_reminder_time AS voiceReminderTime`)
-      .bind(value.enabled, phoneNumber || null, reminderTime, userId).first<OnboardingProfile>();
+      COALESCE(phone_number_e164,'') AS phoneNumber,voice_reminder_time AS voiceReminderTime,
+      (phone_verified_at IS NOT NULL) AS phoneVerified`)
+      .bind(value.enabled, phoneNumber || null, reminderTime, phoneNumber || null, userId).first<OnboardingProfile>();
     if (!row) throw new Error('Sign in again to update call reminders.');
     return row;
   }

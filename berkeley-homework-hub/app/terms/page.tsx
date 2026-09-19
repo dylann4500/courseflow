@@ -29,7 +29,7 @@ export default function TermsPage() {
       <h2>Your account and connected services</h2>
       <p>You are responsible for activity under your account and for choosing which Google account, calendar, feeds, and browser-extension connections to authorize. You must have permission to provide any connected feed or course information. Keep connection links and browser keys confidential, and promptly disconnect access you no longer trust.</p>
       <p>Third-party services may change, restrict, suspend, or revoke access independently of Courseflow. Courseflow is not responsible for third-party services or their content.</p>
-      <p>If you enable voice reminders, you authorize Courseflow and its calling and AI providers to call the number you supply for assignment check-ins. You must provide a number you control, and standard carrier charges may apply. You can withdraw this authorization in Courseflow settings.</p>
+      <p>If you enable voice reminders, you authorize Courseflow and its calling and AI providers to send a one-time verification text and call the number you supply for assignment check-ins. You must provide and successfully verify a number you control, and standard carrier charges may apply. You can withdraw this authorization in Courseflow settings.</p>
     </section>
 
     <section>

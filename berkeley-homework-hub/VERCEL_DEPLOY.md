@@ -86,8 +86,10 @@ The default voice is `Telnyx.KokoroTTS.af_heart`. Set `TELNYX_VOICE` while
 running the setup command to provision the assistant with another Telnyx voice.
 This is only a provisioning override; the deployed app does not need it.
 
-Redeploy, then enter a destination phone number and opt in under **Settings →
-Voice check-in**. The cron evaluates 15-minute slots from 8:00–9:00 p.m.
+Redeploy, then enter a destination phone number under **Settings → Voice
+check-in**, request the one-time SMS code, and choose **Verify & turn on calls**.
+The number is enabled only after Telnyx accepts the code. The cron evaluates
+15-minute slots from 8:00–9:00 p.m.
 Pacific, picks the available slot nearest the user's preference, and makes at
 most one call per user per Pacific date. It only calls when open work is due in
 the next seven days. Courseflow assignment events are marked free and do not

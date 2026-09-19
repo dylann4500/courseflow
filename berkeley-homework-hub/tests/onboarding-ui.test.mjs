@@ -78,4 +78,6 @@ test('settings manages connections on the dashboard and keeps replaying the tour
   assert.match(html, /href="\/\?panel=sync"[^>]*>Manage classes and bCourses/);
   assert.match(html, /href="\/\?setup=1&amp;step=3"[^>]*>Replay the setup tour/);
   assert.ok(!html.includes('setup=1&amp;step=1'));
+  assert.ok(html.includes('Send verification code'));
+  assert.ok(html.includes('One quick SMS verification'));
 });

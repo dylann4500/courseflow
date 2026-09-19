@@ -16,8 +16,8 @@ export default function TermsPage() {
 
     <section>
       <h2>What Courseflow provides</h2>
-      <p>Courseflow is an independent student project that aggregates assignment information from supported public course pages and user-authorized sources, tracks local completion status, and optionally projects assignment deadlines to Google Calendar. Features, supported courses, and availability may change or be discontinued.</p>
-      <p>Courseflow is not affiliated with UC Berkeley, bCourses, Canvas, Gradescope, or Google. Those services have their own terms and policies.</p>
+      <p>Courseflow is an independent student project that aggregates assignment information from supported public course pages and user-authorized sources, tracks local completion status, optionally projects assignment deadlines to Google Calendar, and can place AI-powered assignment reminder calls when you opt in. Features, supported courses, and availability may change or be discontinued.</p>
+      <p>Courseflow is not affiliated with UC Berkeley, bCourses, Canvas, Gradescope, Google, or Telnyx. Those services have their own terms and policies.</p>
     </section>
 
     <section>
@@ -29,6 +29,7 @@ export default function TermsPage() {
       <h2>Your account and connected services</h2>
       <p>You are responsible for activity under your account and for choosing which Google account, calendar, feeds, and browser-extension connections to authorize. You must have permission to provide any connected feed or course information. Keep connection links and browser keys confidential, and promptly disconnect access you no longer trust.</p>
       <p>Third-party services may change, restrict, suspend, or revoke access independently of Courseflow. Courseflow is not responsible for third-party services or their content.</p>
+      <p>If you enable voice reminders, you authorize Courseflow and its calling and AI providers to call the number you supply for assignment check-ins. You must provide a number you control, and standard carrier charges may apply. You can withdraw this authorization in Courseflow settings.</p>
     </section>
 
     <section>

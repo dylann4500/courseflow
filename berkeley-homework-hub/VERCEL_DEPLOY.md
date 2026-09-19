@@ -64,6 +64,47 @@ npm install
 npm run dev
 ```
 
+## 5. Configure nightly voice reminders
+
+The zero-cash pilot uses Telnyx promotional credit. Verify the account, purchase
+one US local number from that credit, and create an API key in the Telnyx portal.
+Locally, provision the reusable CourseFlow assistant:
+
+```bash
+TELNYX_API_KEY=KEY... npm run voice:setup
+```
+
+The command prints `TELNYX_ASSISTANT_ID`. Add these values to Vercel:
+
+```text
+TELNYX_API_KEY=KEY...
+TELNYX_ASSISTANT_ID=assistant-...
+TELNYX_FROM_NUMBER=+1...
+```
+
+The default voice is `Telnyx.KokoroTTS.af_heart`. Set `TELNYX_VOICE` while
+running the setup command to provision the assistant with another Telnyx voice.
+This is only a provisioning override; the deployed app does not need it.
+
+Redeploy, then enter a destination phone number and opt in under **Settings →
+Voice check-in**. The cron evaluates 15-minute slots from 8:00–9:00 p.m.
+Pacific, picks the available slot nearest the user's preference, and makes at
+most one call per user per Pacific date. It only calls when open work is due in
+the next seven days. Courseflow assignment events are marked free and do not
+block the slot; other opaque and all-day primary-calendar events do.
+
+The Vercel job runs once each day at 19:00 UTC. It reads that evening's calendar,
+chooses the best available 15-minute slot, and creates a future scheduled event
+inside Telnyx. Telnyx—not Vercel—dispatches the call at the exact chosen time.
+This design is compatible with Vercel Hobby's once-daily cron restriction. The
+rough per-hour timing of a Hobby invocation is harmless because the job runs
+many hours before the evening call window.
+
+Telnyx promotional credit is finite. The selected US local number costs $1 per
+month in addition to call and AI usage, all deducted from that credit until it
+is exhausted. No code change is required if the account is later funded. See
+`docs/VOICE-REMINDERS.md` for the provider boundary and migration paths.
+
 ## Routes
 
 - `/api/integrations/google/start` starts sign-in and Calendar consent.
@@ -71,6 +112,7 @@ npm run dev
 - `/api/integrations/google/sync` updates Courseflow-managed Calendar events.
 - `/api/integrations/google/disconnect` revokes Google access and deletes the stored credential.
 - `/api/auth/signout` clears the Courseflow session without revoking Calendar access.
+- `/api/cron/voice` selects due voice reminders and schedules Telnyx AI calls.
 
 ## Assignment deadlines in Google Calendar
 

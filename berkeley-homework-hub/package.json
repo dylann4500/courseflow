@@ -12,7 +12,9 @@
     "lint": "eslint . --ignore-pattern .next --ignore-pattern dist",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "extension:package": "node scripts/package-extension.mjs"
+    "extension:package": "node scripts/package-extension.mjs",
+    "voice:setup": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/setup-telnyx-voice.mts",
+    "voice:test-call": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/test-telnyx-voice.mts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",

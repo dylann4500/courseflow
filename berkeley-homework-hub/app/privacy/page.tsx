@@ -19,11 +19,13 @@ export default function PrivacyPage() {
       <h3>Google account information</h3>
       <p>When you sign in with Google, Courseflow receives your Google account identifier, verified email address, and profile name. Courseflow uses this information to create and secure your account, display your name, keep different users’ data separate, and send enabled assignment reminders.</p>
       <h3>Google Calendar information</h3>
-      <p>If you separately connect Google Calendar, Courseflow requests the <code>calendar.events</code> permission and offline access. This permission can technically allow the app to view and edit events on calendars you can access. Courseflow uses it only on your primary calendar to find events marked as created by Courseflow and to create, update, or remove those Courseflow-managed assignment events. Courseflow does not use unrelated calendar events, attendees, or event content.</p>
+      <p>If you separately connect Google Calendar, Courseflow requests the <code>calendar.events</code> permission and offline access. This permission can technically allow the app to view and edit events on calendars you can access. Courseflow uses it only on your primary calendar to find events marked as created by Courseflow, create, update, or remove Courseflow-managed assignment events, and—if you enable voice reminders—check event timing and availability near your preferred call time. Courseflow does not use the titles, descriptions, attendees, or other content of unrelated events for voice reminders.</p>
       <h3>Course and assignment information</h3>
       <p>Courseflow stores the classes you select, assignment names and types, deadlines, source links, completion status, sync history, and notifications about changes. If you connect a personal bCourses calendar feed, Courseflow retrieves assignment information from that feed and stores the feed URL in encrypted form.</p>
       <h3>Gradescope browser extension information</h3>
       <p>If you choose to use the Courseflow browser extension, it reads supported Gradescope course and assignment pages you open and sends normalized course codes, assignment names, types, deadlines, and source links to your Courseflow account. The extension stores a connection key in your browser; Courseflow stores only a hash of that key on the server.</p>
+      <h3>Voice reminder information</h3>
+      <p>If you opt in to nightly calls, Courseflow stores the phone number and preferred call time you provide, plus limited delivery records used to prevent duplicate calls and diagnose failures. Courseflow sends your name and upcoming assignment details to Telnyx so its AI assistant can place and conduct the check-in. Courseflow does not record the call or store its audio or transcript in its own database; Telnyx processes the call under its own terms and privacy policy.</p>
       <h3>Technical information</h3>
       <p>Courseflow uses an HTTP-only session cookie to keep you signed in. Its hosting and database providers may process standard request information such as timestamps, IP addresses, browser details, and diagnostic logs for security and reliable operation.</p>
     </section>
@@ -40,7 +42,7 @@ export default function PrivacyPage() {
 
     <section>
       <h2>How information is stored and shared</h2>
-      <p>Account, coursework, and integration records are stored in Courseflow’s hosted database. Google refresh tokens and bCourses feed URLs are encrypted before storage, and browser-extension connection keys are stored as hashes. Information is disclosed only as needed to operate the service: to Google for sign-in and Calendar actions you request, to the email delivery provider for enabled assignment reminders, and to infrastructure providers such as the application host and database provider acting on Courseflow’s behalf. Courseflow may also disclose information when required by law or to protect users and the service.</p>
+      <p>Account, coursework, and integration records are stored in Courseflow’s hosted database. Google refresh tokens and bCourses feed URLs are encrypted before storage, and browser-extension connection keys are stored as hashes. Information is disclosed only as needed to operate the service: to Google for sign-in and Calendar actions you request, to the email delivery provider for enabled assignment reminders, to Telnyx for voice reminders you enable, and to infrastructure providers such as the application host and database provider acting on Courseflow’s behalf. Courseflow may also disclose information when required by law or to protect users and the service.</p>
       <p>Courseflow does not transfer Google user data to data brokers, advertising platforms, or unrelated third parties.</p>
     </section>
 
@@ -57,6 +59,7 @@ export default function PrivacyPage() {
         <li>You can revoke Courseflow’s access at any time from your Google Account permissions.</li>
         <li>You can remove bCourses and browser-extension connections from Courseflow.</li>
         <li>You can turn daily assignment emails on or off in Courseflow settings.</li>
+        <li>You can turn nightly calls off and remove or replace your phone number in Courseflow settings.</li>
         <li>For access or deletion requests, contact the Courseflow operator through the <a href="https://github.com/dylann4500/dn-b" target="_blank" rel="noreferrer">project repository</a>. Do not post private account information in a public issue.</li>
       </ul>
     </section>

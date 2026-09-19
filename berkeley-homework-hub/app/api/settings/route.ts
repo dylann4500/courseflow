@@ -14,13 +14,19 @@ export async function POST(request: Request) {
   try {
     const chunks: Uint8Array[] = []; let size = 0;
     for (;;) { const chunk = await reader.read(); if (chunk.done) break; size += chunk.value.byteLength; if (size > 4096) throw new Error('Settings are too large.'); chunks.push(chunk.value); }
-    const input = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { name?: unknown; dailyReminderEnabled?: unknown };
+    const input = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { name?: unknown; dailyReminderEnabled?: unknown; voiceReminder?: unknown };
     await loadUserProfile(user);
     const store = createOnboardingStore(database());
-    const profile = Object.hasOwn(input, 'dailyReminderEnabled')
-      ? await store.updateDailyReminder(user.userId, input.dailyReminderEnabled)
-      : await store.updateName(user.userId, input.name);
-    return Response.json({ name: profile.name, dailyReminderEnabled: profile.dailyReminderEnabled }, { headers: { 'Cache-Control': 'private, no-store' } });
+    const profile = Object.hasOwn(input, 'voiceReminder')
+      ? await store.updateVoiceReminder(user.userId, input.voiceReminder)
+      : Object.hasOwn(input, 'dailyReminderEnabled')
+        ? await store.updateDailyReminder(user.userId, input.dailyReminderEnabled)
+        : await store.updateName(user.userId, input.name);
+    return Response.json({
+      name: profile.name, dailyReminderEnabled: profile.dailyReminderEnabled,
+      voiceReminderEnabled: profile.voiceReminderEnabled, phoneNumber: profile.phoneNumber,
+      voiceReminderTime: profile.voiceReminderTime,
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : 'Could not save settings.' }, { status: 400 });
   } finally { await reader.cancel(); }

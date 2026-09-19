@@ -2,5 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "buildCommand": "npm run build",
-  "crons": [{ "path": "/api/cron/sync", "schedule": "0 15 * * *" }]
+  "crons": [
+    { "path": "/api/cron/sync", "schedule": "0 15 * * *" },
+    { "path": "/api/cron/voice", "schedule": "0 19 * * *" }
+  ]
 }

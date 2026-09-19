@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { buildGoogleDeadlineEvent, syncGoogleDeadlineEvents } from '../lib/google-calendar-events.ts';
+import { googleEventBusyPeriods } from '../lib/google-calendar-busy.ts';
 
 const assignment = Object.freeze({
   id: 'seed-google-student-cs61a-homework-1-functions',
@@ -11,6 +12,25 @@ const assignment = Object.freeze({
   dueAt: '2026-09-03T23:59:00-07:00',
   sourceUrl: 'https://cs61a.org/fa26/',
   status: 'open',
+});
+
+test('voice availability ignores Courseflow events but blocks unrelated opaque events', () => {
+  const windowStart = new Date('2026-09-19T03:00:00Z');
+  const windowEnd = new Date('2026-09-19T04:15:00Z');
+  const courseflow = {
+    start: { date: '2026-09-18' }, end: { date: '2026-09-19' },
+    extendedProperties: { private: { courseflow: '1' } },
+  };
+  assert.deepEqual(googleEventBusyPeriods(courseflow, windowStart, windowEnd), []);
+  assert.deepEqual(googleEventBusyPeriods({ start: { date: '2026-09-18' }, end: { date: '2026-09-19' } }, windowStart, windowEnd), [
+    { start: windowStart, end: windowEnd },
+  ]);
+  assert.deepEqual(googleEventBusyPeriods({
+    start: { dateTime: '2026-09-19T03:20:00Z' }, end: { dateTime: '2026-09-19T03:50:00Z' },
+  }, windowStart, windowEnd), [{ start: new Date('2026-09-19T03:20:00Z'), end: new Date('2026-09-19T03:50:00Z') }]);
+  assert.deepEqual(googleEventBusyPeriods({
+    transparency: 'transparent', start: { dateTime: '2026-09-19T03:20:00Z' }, end: { dateTime: '2026-09-19T03:50:00Z' },
+  }, windowStart, windowEnd), []);
 });
 
 test('11:59 PM deadlines become one all-day entry without changing the stored deadline', async () => {

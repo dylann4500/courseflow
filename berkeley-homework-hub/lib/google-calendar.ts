@@ -6,6 +6,7 @@ import { createGoogleOAuth } from './google-oauth';
 import type { OAuthIntent } from './auth-flow';
 import { googleIdentityCredentials, missingGoogleConfiguration } from './google-config';
 import { GoogleCalendarReconnectError, refreshGoogleAccessToken } from './google-calendar-auth';
+import { googleEventBusyPeriods, type BusyGoogleEvent } from './google-calendar-busy';
 
 type GoogleConfig = { clientId: string; clientSecret: string; encryptionKey: string; siteUrl: string };
 type GoogleEvent = ExistingGoogleEvent;
@@ -136,6 +137,19 @@ async function googleRequest(path: string, token: string, init?: RequestInit) {
   if (init?.method === 'DELETE' && [404, 410].includes(response.status)) return response;
   if (!response.ok) throw new Error(`Google Calendar returned ${response.status}.`);
   return response;
+}
+
+export async function googleCalendarBusyPeriods(userId: string, start: Date, end: Date) {
+  await ensureGoogleSchema();
+  const row = await database().prepare('SELECT 1 AS present FROM google_calendar_connections WHERE user_id=?').bind(userId).first<{ present: number }>();
+  if (!row) return [];
+  const token = await accessToken(userId);
+  const query = new URLSearchParams({
+    timeMin: start.toISOString(), timeMax: end.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '2500',
+  });
+  const response = await googleRequest(`/calendars/primary/events?${query}`, token);
+  const page = await response.json() as { items?: BusyGoogleEvent[] };
+  return (page.items ?? []).flatMap(event => googleEventBusyPeriods(event, start, end));
 }
 
 export async function syncGoogleCalendar(userId: string, suppliedAccessToken?: string) {

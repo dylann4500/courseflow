@@ -50,9 +50,14 @@ test('existing users bypass mandatory setup and completion remains stable on rep
 
 test('setup can finish without integrations and does not change another account', async () => {
   await store.getOrCreate(identity); await store.getOrCreate({ ...identity, userId: 'google:bob' });
+  assert.equal((await store.save(identity.userId, { name: 'Ally', step: 2, complete: false })).completedAt, null);
+  assert.equal((await store.get(identity.userId)).reminderAnnouncementDismissed, false);
   const done = await store.save(identity.userId, { name: 'Ally', step: 3, complete: true });
   assert.ok(done.completedAt);
+  // Setup already offered email and calls, so the dashboard's reminders notice is retired.
+  assert.equal((await store.get(identity.userId)).reminderAnnouncementDismissed, true);
   assert.equal((await store.get('google:bob')).completedAt, null);
+  assert.equal((await store.get('google:bob')).reminderAnnouncementDismissed, false);
   await assert.rejects(store.save('not-registered', { name: 'Bad', step: 3, complete: true }), /Sign in/);
 });
 

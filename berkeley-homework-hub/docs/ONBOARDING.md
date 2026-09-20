@@ -3,23 +3,40 @@
 ## Student flow
 
 - Signed-out visitors see a welcome page with **Get started with Google** and
-  **Log in**, plus an explicitly labeled demo. Both sign-in buttons use the
-  same Google account identity; there is no second password or duplicate signup.
-- New accounts confirm a preferred name, choose classes, optionally connect
-  Google Calendar, and see three short dashboard tips. Course selection reuses
-  the real bCourses importer and public catalog, including source precedence.
+  **Log in**, plus two labeled previews: the demo dashboard (`/?demo=1`) and a
+  setup walkthrough (`/?demo=setup`). Both sign-in buttons use the same Google
+  account identity; there is no second password or duplicate signup.
+- New accounts take four steps. The display name comes from the Google profile
+  and can be changed in Settings.
+  1. **Classes.** Link bCourses (recommended) or search the Fall 2026 catalog;
+     a class that isn't listed can be requested, and Courseflow checks public
+     course sites. Gradescope is optional, through the browser extension after
+     setup. This reuses the real bCourses importer and catalog, including
+     source precedence.
+  2. **Google Calendar**, optional. Any Google account works, including a
+     personal one that differs from the sign-in account.
+  3. **Morning email**, one toggle that starts on (the column default).
+  4. **Nightly calls**, optional, with SMS verification inline. The same
+     component powers Settings.
 - New accounts start with no courses. CS 61A and Math 54 are not automatically
   added. Skipping imports leaves a dashboard with an **Add your first class**
   action rather than invented assignments.
-- Steps and names persist in Neon. Returning to an unfinished first-time setup
-  resumes the last saved step. Names are saved when continuing or going back;
-  an unsaved name-field edit is not retained after closing the page.
-- Completing or skipping the tour marks setup complete. Subsequent logins go
-  directly to the dashboard. Existing accounts with saved coursework are
-  backfilled as already set up, preserving their classes and connections.
-- **Setup & profile** in the sidebar (or the profile chip) opens `/?setup=1`
-  to edit the name, manage integrations, and replay the tour. Replaying does
-  not clear coursework or reset an already-completed account.
+- Steps persist in Neon. Returning to an unfinished first-time setup resumes
+  the last saved step.
+- Finishing the last step, with or without calls, marks setup complete and
+  retires the dashboard's "new reminders" notice. Subsequent logins go directly
+  to the dashboard. Existing accounts with saved coursework are backfilled as
+  already set up, preserving their classes and connections.
+- **Setup & profile** in the sidebar and **Run setup again** in Settings open
+  `/?setup=1`. Replaying does not clear coursework or reset a completed account.
+
+## Setup preview
+
+`/?demo=setup` renders the real setup screens for signed-out visitors and routes
+their API calls to `lib/setup-demo.ts`, an in-browser stand-in. Nothing reaches
+the server: no account, database write, text message, or call. The stand-in
+applies production's phone-number rules and labels its messages as demo output.
+Finishing the preview opens the demo dashboard.
 - Sign out has its own clearly labeled sidebar link. It ends the browser
   session, not the account's background syncing or integrations.
 
@@ -65,14 +82,15 @@ again. Existing session and Calendar credentials remain valid.
 2. Use a **new Google account** to exercise first-time setup. An existing account
    remains existing even in incognito; replay setup from **Setup & profile**
    if you want to test with your own account instead.
-3. Confirm the name, refresh after moving to the next step, and verify that
-   progress resumes. Import a bCourses course or add a public class. Check the
-   imported counts and source status; reference-only sources may have no work.
+3. Import a bCourses course or add a public class, refresh after moving to the
+   next step, and verify that progress resumes. Check the imported counts and
+   source status; reference-only sources may have no work.
 4. Skip Calendar once to verify that the dashboard is usable without it.
    Reopen setup and connect it. Google should request Calendar access separately
    and return to the Calendar step. Verify your actual calendar after the sync.
-5. Complete the tour, sign out, and sign back in. Your name, classes, completion
-   marks, and connections should remain, with no mandatory repeat tour.
+5. Leave the morning email on, verify a phone number or skip calls, and finish.
+   Sign out and back in. Your classes, completion marks, reminder choices, and
+   connections should remain, with no repeated setup.
 6. Try canceling Google permission. Courseflow should show a readable error
    and keep saved classes. Start sign-in in the same browser where you finish it.
 

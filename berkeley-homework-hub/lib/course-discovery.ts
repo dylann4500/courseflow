@@ -1,7 +1,8 @@
-import dns from 'node:dns/promises';
-import net from 'node:net';
 import { COURSE_CATALOG, matchCatalogSource, normalizeCourseCode } from './course-catalog.ts';
 import { parseCoursePage, parseGenericCoursePage, type ScrapedAssignment } from './scrapers.ts';
+import { fetchPublicPage, resolveAddresses, safePublicUrl, type Resolver } from './safe-fetch.ts';
+
+export { safePublicUrl };
 
 export type CourseDiscoveryInput = {
   code: string;
@@ -33,51 +34,11 @@ function visibleText(html: string) {
     .replace(/<style\b[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
-function privateAddress(address: string) {
-  if (net.isIPv4(address)) {
-    const [a, b] = address.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-  }
-  const value = address.toLowerCase();
-  return value === '::1' || value === '::' || value.startsWith('fc') || value.startsWith('fd') || value.startsWith('fe8') || value.startsWith('fe9') || value.startsWith('fea') || value.startsWith('feb');
-}
-
-type Resolver = (hostname: string) => Promise<{ address: string }[]>;
-const resolveAddresses: Resolver = hostname => dns.lookup(hostname, { all: true });
-
-export async function safePublicUrl(value: string, resolver: Resolver = resolveAddresses) {
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port) throw new Error('Course websites must be public HTTPS pages.');
-  if (/^(?:localhost|.*\.(?:local|internal))$/i.test(url.hostname)) throw new Error('Choose a public course website.');
-  const addresses = await resolver(url.hostname);
-  if (!addresses.length || addresses.some(item => privateAddress(item.address))) throw new Error('Choose a public course website.');
-  return url;
-}
-
-async function fetchHtml(value: string, fetcher: typeof fetch, resolver: Resolver) {
-  let url = await safePublicUrl(value, resolver);
-  for (let redirects = 0; redirects < 4; redirects += 1) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-    try {
-      const response = await fetcher(url, { redirect: 'manual', signal: controller.signal, headers: { 'user-agent': 'Courseflow/1.2 (+public course source discovery)' } });
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        const location = response.headers.get('location');
-        if (!location) throw new Error('Course website returned an invalid redirect.');
-        url = await safePublicUrl(new URL(location, url).toString(), resolver);
-        continue;
-      }
-      if (!response.ok) throw new Error(`Course website returned ${response.status}.`);
-      const contentType = response.headers.get('content-type') ?? '';
-      if (!contentType.includes('text/html')) throw new Error('The candidate source is not an HTML page.');
-      const declared = Number(response.headers.get('content-length') ?? 0);
-      if (declared > MAX_HTML_BYTES) throw new Error('The candidate source is too large.');
-      const html = await response.text();
-      if (Buffer.byteLength(html) > MAX_HTML_BYTES) throw new Error('The candidate source is too large.');
-      return { html, url: url.toString() };
-    } finally { clearTimeout(timeout); }
-  }
-  throw new Error('The course website redirected too many times.');
+function fetchHtml(value: string, fetcher: typeof fetch, resolver: Resolver) {
+  return fetchPublicPage(value, {
+    fetcher, resolver, maxBytes: MAX_HTML_BYTES, timeoutMs: 6000, requireHtml: true,
+    userAgent: 'Courseflow/1.2 (+public course source discovery)',
+  });
 }
 
 function pageLinks(html: string, base: string) {

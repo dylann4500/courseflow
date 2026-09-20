@@ -68,6 +68,15 @@ test('nightly service schedules an opted-in user once with assignment context', 
   assert.match(requests[0].headers['idempotency-key'], /^courseflow-[a-f0-9]{32}$/);
 });
 
+test('numbers outside US and Canadian calling ranges are never dialed', async () => {
+  await pg.exec(`INSERT INTO user_profiles VALUES ('u1','Alice',TRUE,'+18765550101','20:30','2026-09-18T00:00:00Z');
+    INSERT INTO courses VALUES ('c1','u1','CS 61A');
+    INSERT INTO assignments VALUES ('a1','u1','c1','Project 1','2026-09-20T06:59:00Z','open',FALSE,'',NULL);`);
+  const request = async () => { throw new Error('Telnyx should not be called'); };
+  const service = createVoiceReminderService(db, request, async () => []);
+  assert.deepEqual(await service.send(new Date('2026-09-18T19:00:00Z')), { configured: true, sent: 0, failed: 0, skipped: 1 });
+});
+
 test('opening summary immediately names the nearest assignments and limits the spoken list', () => {
   const assignments = Array.from({ length: 4 }, (_, index) => ({
     userId: 'u1', courseCode: `CLASS ${index + 1}`, title: `Assignment ${index + 1}`,

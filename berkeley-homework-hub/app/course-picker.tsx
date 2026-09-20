@@ -14,7 +14,6 @@ export default function CoursePicker({ courses, onClose, onAdd, onRequest, onBco
 }) {
   const [query, setQuery] = useState('');
   const [subject, setSubject] = useState('All');
-  const [feedsOnly, setFeedsOnly] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [requestResult, setRequestResult] = useState<CourseRequestResult | null>(null);
   const dialog = useRef<HTMLElement>(null);
@@ -34,26 +33,24 @@ export default function CoursePicker({ courses, onClose, onAdd, onRequest, onBco
     document.addEventListener('keydown', trapFocus);
     return () => { document.removeEventListener('keydown', trapFocus); previous?.focus(); };
   }, []);
-  const matches = searchCourses(query, subject).filter((course) => !feedsOnly || ['public', 'partial'].includes(course.availability));
+  const matches = searchCourses(query, subject);
   const add = async (course: CatalogCourse) => {
     if (pending) return;
     setPending(course.id);
     try { await onAdd(course); } finally { setPending(null); }
   };
-  return <section ref={dialog} className="modal course-picker" role="dialog" aria-modal="true" aria-labelledby="add-title" aria-describedby="catalog-help">
+  return <section ref={dialog} className="modal course-picker" role="dialog" aria-modal="true" aria-labelledby="add-title">
     <button className="modal-close" onClick={onClose} aria-label="Close class picker">×</button>
     <p className="section-kicker">FALL 2026 CATALOG</p>
     <h2 id="add-title">Find your class.</h2>
-    <p className="modal-lede" id="catalog-help">Match your instructor and lecture section. A verified offering does not always have a public homework feed.</p>
     <button className="bcourses-entry" onClick={onBcourses}><strong>Import from bCourses <span>→</span></strong><small>Connect your personal calendar feed for essays, readings, quizzes, and more.</small></button>
     <label className="catalog-search">Search classes
-      <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS61B, calculus, Paulin, nutrition…" autoComplete="off" />
+      <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS61B, calculus, Paulin, Data 8…" autoComplete="off" />
     </label>
     <div className="catalog-filters" role="group" aria-label="Filter classes by subject">
       {CATALOG_SUBJECTS.map((item) => <button key={item} aria-pressed={subject === item} onClick={() => setSubject(item)}>{item}</button>)}
     </div>
     <div className="catalog-options">
-      <label><input type="checkbox" checked={feedsOnly} onChange={(event) => setFeedsOnly(event.target.checked)} /> Public homework feeds only</label>
       <span aria-live="polite">{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
     </div>
     <div className="catalog-results" aria-label="Matching classes">
@@ -75,7 +72,7 @@ export default function CoursePicker({ courses, onClose, onAdd, onRequest, onBco
           </div>
         </article>;
       })}
-      {!matches.length && <div className="catalog-empty"><strong>No matching classes</strong><p>Try a course number, instructor, or another subject.</p><button onClick={() => { setQuery(''); setSubject('All'); setFeedsOnly(false); }}>Clear filters</button></div>}
+      {!matches.length && <div className="catalog-empty"><strong>No matching classes</strong><p>Try a course number, instructor, or another subject.</p><button onClick={() => { setQuery(''); setSubject('All'); }}>Clear filters</button></div>}
     </div>
     <p className="catalog-checked">Sources reviewed {CATALOG_CHECKED_ON}. Dates are rechecked when you sync; unavailable feeds never generate placeholder assignments.</p>
     <details className="catalog-custom" open={!matches.length}><summary>Can’t find it? Request this class</summary>
@@ -85,12 +82,11 @@ export default function CoursePicker({ courses, onClose, onAdd, onRequest, onBco
         try { setRequestResult(await onRequest({ code: String(form.get('code')), name: String(form.get('name')), instructor: String(form.get('instructor')), section: String(form.get('section')), website: String(form.get('website')) })); }
         finally { setPending(null); }
       }}>
-        <p className="catalog-note">First refresh bCourses to see whether the class is already in your personal feed. If it is not, Courseflow will search public Fall 2026 course, instructor, homework, and schedule pages.</p>
+        <p className="catalog-note">Refresh bCourses to verify the class is not already in your personal feed.</p>
         <button className="bcourses-secondary" type="button" onClick={onBcourses}>Check / sync bCourses first →</button>
         <div className="form-row"><label>Course code<input name="code" required defaultValue={query.toUpperCase()} placeholder="e.g. MATH 54" /></label><label>Course name <small>optional</small><input name="name" placeholder="Linear Algebra" /></label></div>
         <div className="form-row"><label>Instructor <small>recommended</small><input name="instructor" placeholder="Ko Woon Ohm" /></label><label>Lecture / section <small>optional</small><input name="section" placeholder="LEC 001" /></label></div>
         <label>Know the course website? <small>optional — Courseflow will verify it</small><input name="website" type="url" placeholder="https://…" /></label>
-        <div className="secure-note"><span>◇</span><p><strong>Public pages only.</strong> Courseflow verifies the semester, course identity, and explicit deadlines. It never signs into CalNet, bCourses, or Gradescope on your behalf.</p></div>
         {requestResult && <div className={`course-request-result ${requestResult.status}`} role="status"><strong>{requestResult.status === 'found' ? 'Source found' : requestResult.status === 'not_found' ? 'Request saved' : `${requestResult.status === 'bcourses' ? 'bCourses' : 'Gradescope'} needed`}</strong><p>{requestResult.message}</p>{requestResult.sourceUrl && <a href={requestResult.sourceUrl} target="_blank" rel="noreferrer">Open verified source ↗</a>}{requestResult.status === 'bcourses' && <button type="button" onClick={onBcourses}>Connect bCourses →</button>}{requestResult.status === 'gradescope' && onGradescope && <button type="button" onClick={onGradescope}>Connect Gradescope →</button>}</div>}
         <button className="modal-primary" disabled={!!pending} type="submit">{pending === 'request' ? 'Searching and verifying…' : 'Find my class source →'}</button>
       </form>

@@ -89,6 +89,14 @@ test('Gradescope cannot disable a reliable public course-site sync', async () =>
   assert.equal((await pg.query('SELECT COUNT(*)::int AS count FROM assignments')).rows[0].count, 0);
 });
 
+test('imports cannot grow an account past the class limit', async () => {
+  for (let index = 0; index < 20; index++) {
+    await pg.query(`INSERT INTO courses VALUES ($1,'alice',$2,'Course','custom','https://example.edu/','','','Fall 2026','blue','ready',NULL,'now')`, [`course-${index}`, `TEST ${index}`]);
+  }
+  await assert.rejects(service.importCourse('alice', payload()), /up to 20 classes/);
+  assert.equal((await pg.query("SELECT COUNT(*)::int AS count FROM courses WHERE user_id='alice'")).rows[0].count, 20);
+});
+
 test('validation rejects other providers, deceptive hosts, duplicates, and dates outside Fall 2026', () => {
   for (const change of [
     value => { value.provider = 'ed'; },

@@ -47,10 +47,42 @@ Production users verify their destination entirely inside Courseflow Settings:
 
 Successful verification stores the number and a verification timestamp, then
 enables calls in the same request. The daily planner only selects profiles with
-that timestamp. A one-minute resend cooldown, five-code daily limit, 15-minute
-code lifetime, and five-attempt limit reduce SMS abuse. Existing enabled beta
-numbers are grandfathered by the schema migration because they were manually
-verified before this self-service flow shipped.
+that timestamp, and skips any number outside the allowed calling ranges.
+
+Only US and Canadian numbers are accepted. Caribbean and Atlantic +1 countries,
+US territories, premium, toll-free, and non-geographic +1 area codes are
+rejected, matching the Telnyx outbound profile's US/CA destinations and closing
+the usual SMS-pumping and toll-fraud ranges. SMS abuse limits:
+
+- one-minute resend cooldown and five codes per account per 24 hours;
+- three codes per phone number per 24 hours, across all accounts;
+- 200 codes per 24 hours platform-wide, as a circuit breaker;
+- a 15-minute code lifetime and five guesses per code.
+
+Claims are made under a Postgres advisory lock, and guesses are counted with a
+conditional update, so parallel requests cannot race past any limit. Beta
+numbers enabled before this flow shipped (2026-09-18) were grandfathered once.
+
+## Cost guardrails
+
+`npm run voice:setup` applies these assistant settings; re-run it after changing
+them:
+
+- `time_limit_secs: 300` — every call ends after five minutes;
+- `user_idle_timeout_secs: 30` — a silent or abandoned line ends after 30 seconds;
+- voicemail detection stops the assistant as soon as voicemail answers;
+- the `hangup` tool lets the assistant end the call after its recap;
+- recording is disabled, as the privacy policy states.
+
+These account settings live in the Telnyx portal, not in code:
+
+- Outbound voice profile: enable a daily spend limit, set a maximum destination
+  rate, set a concurrent call limit, and keep destinations limited to US and CA.
+- The assistant's TeXML application: set SIP URI calls to be received only from
+  your own connections (the default accepts calls from anyone), and set inbound
+  and outbound channel limits.
+- Keep the calling number unassigned for inbound calls, so a student who calls
+  it back does not start a billed AI conversation.
 
 ## Configuration
 

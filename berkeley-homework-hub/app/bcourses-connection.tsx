@@ -79,7 +79,6 @@ export default function BcoursesConnection({ courses, signedIn, signInPath, onCl
   return <section ref={dialog} className="modal bcourses-modal" role="dialog" aria-modal="true" aria-labelledby="bcourses-title">
     <button ref={closeButton} className="modal-close" onClick={onClose} aria-label="Close bCourses integration">×</button>
     <p className="section-kicker">YOUR PRIVATE ASSIGNMENT FEED</p><h2 id="bcourses-title">Bring bCourses along.</h2>
-    <p className="modal-lede">Readings, essays, quizzes, and labs—together with your other classes. No CalNet password or API token required.</p>
     {!signedIn ? <div className="bcourses-notice"><p>Sign in to securely save your personal feed and assignments.</p><a href={signInPath}>Sign in to Courseflow →</a></div> : <>
       {busy === 'loading' && <p role="status">Loading your connection…</p>}
       {state?.connected && <div className="bcourses-connected"><strong>Connected · bCourses calendar feed</strong><span>{state.lastSyncedAt ? `Last checked ${new Date(state.lastSyncedAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT` : 'Not synced yet'}</span><button className="bcourses-secondary" disabled={!!busy} onClick={() => void run('sync')}>{busy === 'sync' ? 'Syncing…' : 'Sync bCourses now'}</button></div>}
@@ -107,8 +106,6 @@ export default function BcoursesConnection({ courses, signedIn, signInPath, onCl
         <button className="modal-primary" disabled={!!busy || !state?.configured || (!!feedUrl.trim() && !preview)} onClick={() => void run('save')}>{busy === 'save' ? 'Saving and syncing…' : selected.length ? `Save ${selected.length} course(s) · ${selectedCount} deadlines` : 'Save connection without importing courses'}</button>
         {!!removed && <p className="bcourses-conflict">Saving removes {removed} deselected class(es) and their imported assignments. bCourses itself will not be changed.</p>}
       </div>}
-      <div className="secure-note"><span>◇</span><p><strong>Private to your account.</strong> Your feed link is encrypted on the server and never shown in shared course sources. Anyone with the original link can read the feed—don’t share it. Completion checkmarks in Courseflow do not submit work or change bCourses.</p></div>
-      <p className="bcourses-footnote">Only published, dated assignments included by Canvas can be imported. PDFs, announcements, personal To Do items, grades, and submission status aren’t included. Canvas exports up to 1,000 items, 30 days back and 366 days ahead. Refresh available courses after new enrollments. Sources are checked while Courseflow is open and by the daily background schedule once the site owner enables it. Deadline changes appear in your dashboard updates.</p>
       <p className="bcourses-footnote">Already subscribed to the same feed directly in Google Calendar? Hide or unsubscribe from that copy to avoid seeing duplicates alongside Courseflow’s all-day deadlines.</p>
       {state?.connected && <button className="bcourses-disconnect" disabled={!!busy} onClick={() => void run('disconnect')}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect and remove bCourses imports'}</button>}
     </>}

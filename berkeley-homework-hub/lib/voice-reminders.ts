@@ -1,5 +1,6 @@
 import type { database } from './database';
 import { createTelnyxVoiceProvider, type VoiceCallProvider } from './voice-provider.ts';
+import { isCallablePhoneNumber } from './phone-number.ts';
 
 type DB = ReturnType<typeof database>;
 type BusyPeriod = { start: Date; end: Date };
@@ -132,7 +133,8 @@ export function createVoiceReminderService(
     let sent = 0; let failed = 0; let skipped = 0;
     for (const recipient of recipients.results) {
       const assignments = byUser.get(recipient.userId) ?? [];
-      if (!assignments.length) { skipped++; continue; }
+      // Numbers verified before destination rules existed are never dialed.
+      if (!assignments.length || !isCallablePhoneNumber(recipient.phoneNumber)) { skipped++; continue; }
       const dateKey = pacificDateKey(now);
       const windowStart = pacificInstant(dateKey, SLOT_MINUTES[0]);
       const windowEnd = new Date(pacificInstant(dateKey, SLOT_MINUTES.at(-1)!).getTime() + CALL_LENGTH_MINUTES * 60_000);

@@ -38,6 +38,14 @@ test('email copy escapes assignment data and links to reminder settings', () => 
   assert.match(message.text, /Manage daily emails: https:\/\/courseflow\.example\/settings/);
 });
 
+test('only plain HTTPS assignment links are emailed', () => {
+  const row = { userId: 'u', title: 'Lab 1', courseCode: 'CS 61A', dueAt: '2026-09-15T19:00:00-07:00', dueDateOnly: false, dueNote: '' };
+  const message = reminderEmail('Alex', [{ ...row, sourceUrl: 'javascript:alert(1)' }, { ...row, title: 'Lab 2', sourceUrl: 'http://example.com/lab2' }], 'https://courseflow.example/settings');
+  assert.doesNotMatch(message.html, /javascript:|http:\/\/example/);
+  assert.doesNotMatch(message.text, /javascript:|http:\/\/example/);
+  assert.doesNotMatch(message.html, /Open assignment/);
+});
+
 test('daily service uses each enabled sign-in email and sends at most once per Pacific date', async () => {
   await pg.exec(`INSERT INTO user_profiles VALUES ('u1','Alice','alice@example.com',TRUE),('u2','Bob','bob@example.com',FALSE);
     INSERT INTO courses VALUES ('c1','u1','CS 61A'),('c2','u2','MATH 54');

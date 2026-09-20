@@ -49,3 +49,6 @@ html[data-theme=dark] .bcourses-entry { background:var(--blue-soft); border-colo
 html[data-theme=dark] :is(.bcourses-entry small,.signin-banner div span) { color:var(--muted); }
 html[data-theme=dark] :is(.signin-banner>a,.welcome-login strong,.welcome-copy h1 em) { color:var(--link); }
 html[data-theme=dark] .catalog-filters button[aria-pressed=true] { background:var(--blue-soft); border-color:var(--link); color:var(--link); }
+html[data-theme=dark] :is(.setup-toggle,.setup-demo-banner) { background:var(--surface); border-color:var(--line); color:var(--muted); }
+html[data-theme=dark] .setup-toggle.on { background:var(--green-soft); border-color:#365d50; }
+html[data-theme=dark] .setup-toggle strong { color:var(--ink); }

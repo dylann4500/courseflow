@@ -1,4 +1,5 @@
 import type { database } from './database';
+import { isCallablePhoneNumber, normalizePhoneNumber } from './phone-number.ts';
 
 type DB = ReturnType<typeof database>;
 type RequestRow = {
@@ -13,16 +14,14 @@ type RequestRow = {
 const RESEND_SECONDS = 60;
 const REQUEST_WINDOW_HOURS = 24;
 const MAX_REQUESTS_PER_WINDOW = 5;
+// Shared across accounts: one number cannot be texted repeatedly by several
+// accounts, and a burst of new accounts cannot drain the SMS balance.
+const MAX_REQUESTS_PER_NUMBER = 3;
+const MAX_REQUESTS_PER_DAY = 200;
 const CODE_LIFETIME_MINUTES = 15;
 const MAX_CODE_ATTEMPTS = 5;
 
-export function normalizePhoneNumber(value: unknown) {
-  const phoneNumber = typeof value === 'string' ? value.replace(/[\s().-]/g, '') : '';
-  if (!/^\+[1-9]\d{7,14}$/.test(phoneNumber)) {
-    throw new Error('Enter a phone number with country code, such as +15105551234.');
-  }
-  return phoneNumber;
-}
+export { isCallablePhoneNumber, normalizePhoneNumber };
 
 export function normalizeVoiceReminderTime(value: unknown) {
   if (typeof value !== 'string' || !['20:00', '20:30', '21:00'].includes(value)) {
@@ -104,6 +103,57 @@ export function createPhoneVerificationService(db: DB, request: typeof fetch = f
       requested_at TIMESTAMPTZ NOT NULL,window_started_at TIMESTAMPTZ NOT NULL,
       request_count INTEGER NOT NULL DEFAULT 1,code_attempts INTEGER NOT NULL DEFAULT 0
     )`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS phone_verification_sends (
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,phone_number_e164 TEXT NOT NULL,sent_at TIMESTAMPTZ NOT NULL
+    )`).run();
+  }
+
+  // Claims the account's resend slot and logs the send in one statement, while an
+  // advisory lock serializes claims so parallel requests cannot race past any limit.
+  async function claimCode(userId: string, phoneNumber: string, reminderTime: string, now: Date) {
+    const at = now.toISOString();
+    const windowSpan = `INTERVAL '${REQUEST_WINDOW_HOURS} hours'`;
+    const [, claimed] = await db.transaction([
+      db.prepare("SELECT pg_advisory_xact_lock(hashtext('courseflow:phone-verification'))"),
+      db.prepare(`WITH claimed AS (
+        INSERT INTO phone_verification_requests AS pending
+          (user_id,phone_number_e164,reminder_time,requested_at,window_started_at,request_count,code_attempts)
+        SELECT ?,?,?,?::timestamptz,?::timestamptz,1,0
+        WHERE (SELECT COUNT(*) FROM phone_verification_sends WHERE phone_number_e164=? AND sent_at > ?::timestamptz - ${windowSpan}) < ${MAX_REQUESTS_PER_NUMBER}
+          AND (SELECT COUNT(*) FROM phone_verification_sends WHERE sent_at > ?::timestamptz - ${windowSpan}) < ${MAX_REQUESTS_PER_DAY}
+        ON CONFLICT (user_id) DO UPDATE SET phone_number_e164=excluded.phone_number_e164,reminder_time=excluded.reminder_time,
+          requested_at=excluded.requested_at,code_attempts=0,
+          window_started_at=CASE WHEN pending.window_started_at > excluded.requested_at - ${windowSpan} THEN pending.window_started_at ELSE excluded.requested_at END,
+          request_count=CASE WHEN pending.window_started_at > excluded.requested_at - ${windowSpan} THEN pending.request_count + 1 ELSE 1 END
+        WHERE pending.requested_at <= excluded.requested_at - INTERVAL '${RESEND_SECONDS} seconds'
+          AND (pending.window_started_at <= excluded.requested_at - ${windowSpan} OR pending.request_count < ${MAX_REQUESTS_PER_WINDOW})
+        RETURNING user_id,phone_number_e164,requested_at
+      ) INSERT INTO phone_verification_sends (id,user_id,phone_number_e164,sent_at)
+        SELECT ?,user_id,phone_number_e164,requested_at FROM claimed RETURNING id`)
+        .bind(userId, phoneNumber, reminderTime, at, at, phoneNumber, at, at, crypto.randomUUID()),
+      db.prepare("DELETE FROM phone_verification_sends WHERE sent_at < ?::timestamptz - INTERVAL '2 days'").bind(at),
+    ]);
+    if (Array.isArray(claimed) && claimed.length) return;
+    throw new Error(await refusal(userId, phoneNumber, now));
+  }
+
+  async function refusal(userId: string, phoneNumber: string, now: Date) {
+    const existing = await db.prepare(`SELECT requested_at AS requestedAt,window_started_at AS windowStartedAt,
+      request_count AS requestCount FROM phone_verification_requests WHERE user_id=?`)
+      .bind(userId).first<Pick<RequestRow, 'requestedAt' | 'windowStartedAt' | 'requestCount'>>();
+    if (existing && now.getTime() - new Date(existing.requestedAt).getTime() < RESEND_SECONDS * 1000) {
+      return 'A code was just sent. Wait one minute before requesting another.';
+    }
+    if (existing && existing.requestCount >= MAX_REQUESTS_PER_WINDOW
+      && now.getTime() - new Date(existing.windowStartedAt).getTime() < REQUEST_WINDOW_HOURS * 60 * 60 * 1000) {
+      return 'Too many verification codes were requested. Try again tomorrow.';
+    }
+    const sent = await db.prepare(`SELECT COUNT(*) AS count FROM phone_verification_sends
+      WHERE phone_number_e164=? AND sent_at > ?::timestamptz - INTERVAL '${REQUEST_WINDOW_HOURS} hours'`)
+      .bind(phoneNumber, now.toISOString()).first<{ count: number | string }>();
+    return Number(sent?.count ?? 0) >= MAX_REQUESTS_PER_NUMBER
+      ? 'This number has received several verification codes today. Try again tomorrow.'
+      : 'Phone verification is paused for today. Please try again tomorrow.';
   }
 
   async function enableVerifiedNumber(userId: string, phoneNumber: string, reminderTime: string) {
@@ -129,29 +179,7 @@ export function createPhoneVerificationService(db: DB, request: typeof fetch = f
       AND phone_number_e164=? AND phone_verified_at IS NOT NULL LIMIT 1`)
       .bind(userId, phoneNumber).first<{ userId: string }>();
     if (owner) throw new Error('This number is already verified for another Courseflow account.');
-    const existing = await db.prepare(`SELECT phone_number_e164 AS phoneNumber,reminder_time AS reminderTime,
-      requested_at AS requestedAt,window_started_at AS windowStartedAt,request_count AS requestCount,
-      code_attempts AS codeAttempts FROM phone_verification_requests WHERE user_id=?`)
-      .bind(userId).first<RequestRow>();
-    if (existing) {
-      const requestedAt = new Date(existing.requestedAt);
-      if (now.getTime() - requestedAt.getTime() < RESEND_SECONDS * 1000) {
-        throw new Error('A code was just sent. Wait one minute before requesting another.');
-      }
-      const windowStartedAt = new Date(existing.windowStartedAt);
-      const windowActive = now.getTime() - windowStartedAt.getTime() < REQUEST_WINDOW_HOURS * 60 * 60 * 1000;
-      if (windowActive && existing.requestCount >= MAX_REQUESTS_PER_WINDOW) {
-        throw new Error('Too many verification codes were requested. Try again tomorrow.');
-      }
-      await db.prepare(`UPDATE phone_verification_requests SET phone_number_e164=?,reminder_time=?,requested_at=?,
-        window_started_at=?,request_count=?,code_attempts=0 WHERE user_id=?`)
-        .bind(phoneNumber, reminderTime, now.toISOString(), windowActive ? existing.windowStartedAt : now.toISOString(),
-          windowActive ? existing.requestCount + 1 : 1, userId).run();
-    } else {
-      await db.prepare(`INSERT INTO phone_verification_requests
-        (user_id,phone_number_e164,reminder_time,requested_at,window_started_at,request_count,code_attempts)
-        VALUES (?,?,?,?,?,1,0)`).bind(userId, phoneNumber, reminderTime, now.toISOString(), now.toISOString()).run();
-    }
+    await claimCode(userId, phoneNumber, reminderTime, now);
     const alreadyVerified = await startTelnyxVerification(phoneNumber, request);
     if (alreadyVerified) {
       throw new Error('This number is already registered with the calling provider. Use the Courseflow account that originally verified it.');
@@ -177,10 +205,15 @@ export function createPhoneVerificationService(db: DB, request: typeof fetch = f
       throw new Error('That verification code expired. Request a new one.');
     }
     if (pending.codeAttempts >= MAX_CODE_ATTEMPTS) throw new Error('Too many incorrect attempts. Request a new code.');
-    await db.prepare('UPDATE phone_verification_requests SET code_attempts=code_attempts+1 WHERE user_id=?').bind(userId).run();
+    // A conditional increment, so parallel guesses cannot exceed the attempt limit.
+    const attempt = await db.prepare(`UPDATE phone_verification_requests SET code_attempts=code_attempts+1
+      WHERE user_id=? AND phone_number_e164=? AND code_attempts<? AND requested_at>?::timestamptz RETURNING reminder_time AS reminderTime`)
+      .bind(userId, phoneNumber, MAX_CODE_ATTEMPTS, new Date(now.getTime() - CODE_LIFETIME_MINUTES * 60 * 1000).toISOString())
+      .first<{ reminderTime: string }>();
+    if (!attempt) throw new Error('Too many incorrect attempts. Request a new code.');
     await confirmTelnyxVerification(phoneNumber, code, request);
-    await enableVerifiedNumber(userId, phoneNumber, pending.reminderTime);
-    return { phoneNumber, reminderTime: pending.reminderTime, verified: true, enabled: true };
+    await enableVerifiedNumber(userId, phoneNumber, attempt.reminderTime);
+    return { phoneNumber, reminderTime: attempt.reminderTime, verified: true, enabled: true };
   }
 
   return { ensure, start, confirm };

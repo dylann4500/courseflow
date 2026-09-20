@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COURSE_CATALOG, searchCourses, matchCatalogSource, normalizeCourseCode, catalogBySourceType, courseSyncLabel } from '../lib/course-catalog.ts';
+import { COURSE_CATALOG, HOMEWORK_FEED_AVAILABILITY, searchCourses, matchCatalogSource, normalizeCourseCode, catalogBySourceType, courseSyncLabel } from '../lib/course-catalog.ts';
+
+const listed = COURSE_CATALOG.filter(course => HOMEWORK_FEED_AVAILABILITY.includes(course.availability));
 
 test('every requested course is represented, without pretending all feeds are available', () => {
   for (const code of ['CS 70', 'MBN 10', 'MELC R1B', 'CS 61B', 'CS 61C', 'MATH 51', 'MATH 52', 'MATH 53', 'MATH 55', 'MATH 56']) {
@@ -25,33 +27,31 @@ test('search is case/space insensitive and ranks exact course codes', () => {
 test('search finds course titles, instructors, legacy names, and section combinations', () => {
   assert.equal(searchCourses('paulin')[0].code, 'MATH 51');
   assert.equal(searchCourses('math1a')[0].code, 'MATH 51');
-  assert.equal(searchCourses('nutrition')[0].code, 'MBN 10');
-  assert.equal(searchCourses('NUSCTX 10')[0].code, 'MBN 10');
   assert.equal(searchCourses('MATH 53 Sethian')[0].id, 'math53_001');
-  assert.equal(searchCourses('MATH 52 002')[0].id, 'math52_002');
-  assert.equal(searchCourses('MELC Webberman')[0].id, 'melcr1b_002');
+  assert.equal(searchCourses('cs 88')[0].code, 'DATA C88C');
+  assert.equal(searchCourses('computational structures')[0].id, 'datac88c');
 });
 
 test('subject filtering and no-results are deterministic', () => {
   assert.ok(searchCourses('', 'MATH').every(course => course.subject === 'MATH'));
-  assert.equal(searchCourses('nutrition', 'CS').length, 0);
+  assert.equal(searchCourses('data 8', 'CS').length, 0);
   assert.equal(searchCourses('no matching class').length, 0);
-  assert.equal(searchCourses('').length, COURSE_CATALOG.length);
+  assert.equal(searchCourses('').length, listed.length);
 });
 
-test('different lecture sources remain distinct, especially Math 53', () => {
-  const courses = searchCourses('MATH 53');
-  assert.equal(courses.length, 2);
-  assert.equal(courses[0].availability, 'public');
-  assert.equal(courses[1].availability, 'reference');
-  assert.notEqual(courses[0].sourceType, courses[1].sourceType);
-});
-
-test('unconfirmed and private offerings are never described as working feeds', () => {
-  assert.equal(searchCourses('MATH 56')[0].availability, 'unconfirmed');
-  assert.equal(searchCourses('CS 70')[0].availability, 'pending');
-  assert.equal(searchCourses('CS61C')[0].availability, 'pending');
-  assert.ok(searchCourses('MATH 52').every(course => course.availability === 'reference'));
+// Everything else belongs in a student's own bCourses feed.
+test('only classes with dated homework feeds are offered in the picker', () => {
+  assert.ok(listed.length && listed.length < COURSE_CATALOG.length);
+  assert.ok(searchCourses('').every(course => ['public', 'partial'].includes(course.availability)));
+  for (const query of ['CS 70', 'MATH 52', 'MATH 55', 'MATH 56', 'nutrition', 'MELC Webberman']) {
+    assert.equal(searchCourses(query).length, 0, query);
+  }
+  // Math 53 keeps only the section that publishes a homework schedule.
+  const math53 = searchCourses('MATH 53');
+  assert.equal(math53.length, 1);
+  assert.equal(math53[0].id, 'math53_001');
+  // Hidden offerings stay in the catalog so saved courses still resolve their source.
+  assert.equal(catalogBySourceType('cs70_fa26').availability, 'pending');
   assert.match(courseSyncLabel('reference'), /no homework sync/);
   assert.match(courseSyncLabel('needs_attention'), /stale/);
 });

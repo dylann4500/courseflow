@@ -33,7 +33,9 @@ function dueLabel(assignment: AssignmentRow) {
   }).format(due);
 }
 
-export function reminderEmail(name: string, assignments: AssignmentRow[], settingsUrl: string) {
+export function reminderEmail(name: string, rows: AssignmentRow[], settingsUrl: string) {
+  // Scraped links end up in an href; only plain HTTPS links are ever emailed.
+  const assignments = rows.map(item => ({ ...item, sourceUrl: item.sourceUrl && /^https:\/\//i.test(item.sourceUrl) ? item.sourceUrl : null }));
   const count = assignments.length;
   const subject = `${count} assignment${count === 1 ? '' : 's'} due in the next 7 days`;
   const lines = assignments.map(item => `${item.courseCode} — ${item.title}\nDue ${dueLabel(item)}${item.dueNote ? ` (${item.dueNote})` : ''}${item.sourceUrl ? `\n${item.sourceUrl}` : ''}`);

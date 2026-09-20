@@ -9,9 +9,17 @@ import { googleAuthMessage } from '../lib/auth-flow';
 import { missingGoogleConfiguration } from '../lib/google-config';
 
 export const dynamic = 'force-dynamic';
+const DEMO_PROFILE = {
+  name: 'Oski', step: 0, completedAt: null, dailyReminderEnabled: true, voiceReminderEnabled: false,
+  phoneNumber: '', voiceReminderTime: '20:30', phoneVerified: false, reminderAnnouncementDismissed: false,
+};
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
+  // A signed-out walkthrough of first-time setup. It never reads or writes account data.
+  if (params.demo === 'setup') return <Onboarding demo profile={DEMO_PROFILE} email="oski@berkeley.edu" initialStep={0}
+    initialData={{ courses: [], assignments: [], updates: 0, lastSyncedAt: null }}
+    calendar={{ connected: false, configured: true, googleEmail: null }} authError="" justConnected={false} />;
   const user = await getChatGPTUser();
   const googleResult = typeof params.google === 'string' ? params.google : undefined;
   if (!user && params.demo !== '1') return <Welcome signInPath={chatGPTSignInPath('/')} error={googleAuthMessage(googleResult)}

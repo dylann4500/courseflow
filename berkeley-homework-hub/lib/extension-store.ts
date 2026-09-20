@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { database } from './database';
-import { normalizeCourseCode, publicCatalogSourceForCode } from './course-catalog.ts';
+import { MAX_COURSES_PER_USER, normalizeCourseCode, publicCatalogSourceForCode } from './course-catalog.ts';
 
 type DB = ReturnType<typeof database>;
 export class ExtensionImportError extends Error {}
@@ -159,6 +159,7 @@ export function createExtensionService(db: DB) {
     let course = mapping ? saved.results.find(item => item.id === mapping.courseId) : undefined;
     course ??= saved.results.find(item => normalizeCourseCode(item.code) === normalizeCourseCode(input.course.code));
     if (course?.sourceType === 'bcourses') throw new ExtensionImportError(`${course.code} currently uses bCourses. Disconnect that course from bCourses before replacing it with Gradescope.`);
+    if (!course && saved.results.length >= MAX_COURSES_PER_USER) throw new ExtensionImportError(`You can connect up to ${MAX_COURSES_PER_USER} classes. Remove one in Courseflow before importing another.`);
     const courseId = course?.id ?? `ext-course-${crypto.randomUUID()}`;
     const revision = crypto.randomUUID();
     const now = new Date().toISOString();

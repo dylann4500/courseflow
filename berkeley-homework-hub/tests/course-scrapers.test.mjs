@@ -22,6 +22,20 @@ test('CS61A parses projects with one or multiple checkpoints', () => {
   assert.equal(items[1].sourceUrl, 'https://cs61a.org/fa26/projects/hog/');
 });
 
+test('Data C88C reuses the CS61A syllabus parser through its catalog source type', () => {
+  const html = `<h1>Data C88C Fall 2026</h1>
+    <div class="syllabus-item"><strong class="label label-homework">Homework 3</strong><a href="/fa26/hw/hw03/">Higher-Order Functions (due Tue 9/22)</a></div>
+    <div class="syllabus-item"><strong class="label label-lab">Lab 4</strong>Recursion (due Fri 9/25)</div>`;
+  const items = parseCoursePage('c88c_fa26', html, 'https://c88c.org/fa26/');
+  assert.deepEqual(items.map(item => [item.kind, item.title, item.dueAt]), [
+    ['Homework', 'Homework 3: Higher-Order Functions', '2026-09-22T23:59:00-07:00'],
+    ['Lab', 'Lab 4: Recursion', '2026-09-25T23:59:00-07:00'],
+  ]);
+  assert.equal(items[0].sourceUrl, 'https://c88c.org/fa26/hw/hw03/');
+  // The shared semester guard still applies to this source type.
+  assert.throws(() => parseCoursePage('c88c_fa26', '<div class="syllabus-item"><strong class="label label-lab">Lab 1</strong>Spring stuff (due Fri 9/25)</div>', 'https://c88c.org/fa26/'), SourcePendingError);
+});
+
 test('Math 51 parses deadline headings, not lecture rows or section-specific quizzes', () => {
   const html = `<h1>Math 51 Fall 2026</h1><p>These will be due each Wednesday at 11.59pm on Gradescope.</p>
     <table><tr><td>Week 1 (8/24 - 8/28)</td><td>Homework 1</td></tr></table>
@@ -127,9 +141,14 @@ test('date-only deadlines export to Google and ICS without a made-up exact time'
   assert.deepEqual(icsDateFields(item), ['DTSTART;VALUE=DATE:20260831', 'DTEND;VALUE=DATE:20260901']);
 });
 
+const publicResolver = async () => [{ address: '93.184.216.34' }];
+
 test('HTTP failures throw instead of reporting a successful empty sync', async () => {
-  const original = globalThis.fetch;
-  globalThis.fetch = async () => new Response('Unavailable', { status: 503 });
-  try { await assert.rejects(() => scrapeCoursePage('cs70_fa26', 'https://www.eecs70.org/'), /503/); }
-  finally { globalThis.fetch = original; }
+  const unavailable = async () => new Response('Unavailable', { status: 503 });
+  await assert.rejects(() => scrapeCoursePage('cs70_fa26', 'https://www.eecs70.org/', unavailable, publicResolver), /503/);
+});
+
+test('course sync refuses redirects to plain-HTTP or internal addresses', async () => {
+  const toMetadata = async () => new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' } });
+  await assert.rejects(() => scrapeCoursePage('custom', 'https://course.example.edu/', toMetadata, publicResolver), /HTTPS/);
 });

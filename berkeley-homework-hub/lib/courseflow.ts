@@ -1,7 +1,8 @@
 import type { AssignmentRecord, CourseRecord, DashboardData } from './types';
 import { scrapeCoursePage, SourcePendingError, type ScrapedAssignment } from './scrapers';
 import { database } from './database';
-import { FALL_2026_SOURCES, COURSE_CATALOG, catalogBySourceType, matchCatalogSource, normalizeCourseCode, publicCatalogSourceForCode } from './course-catalog';
+import { FALL_2026_SOURCES, COURSE_CATALOG, MAX_COURSES_PER_USER, catalogBySourceType, matchCatalogSource, normalizeCourseCode, publicCatalogSourceForCode } from './course-catalog';
+import { safePublicUrl } from './safe-fetch';
 import { icsDateFields } from './ics-dates';
 import { createBcoursesService } from './bcourses-store';
 import { createSyncState } from './sync-state';
@@ -200,6 +201,9 @@ export async function addCourse(userId: string, input: { catalogId?: string; cod
   if (existing.results.some((course) => normalizeCourseCode(course.code) === normalizeCourseCode(code))) {
     throw new Error('That class is already connected. Remove it first to choose a different lecture section.');
   }
+  if (existing.results.length >= MAX_COURSES_PER_USER) throw new Error(`You can connect up to ${MAX_COURSES_PER_USER} classes. Remove one to add another.`);
+  // The server fetches custom pages on every sync; never let them point at private networks.
+  if (!matched) await safePublicUrl(url.toString());
   const sourceType = matched?.sourceType ?? 'custom';
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -256,7 +260,9 @@ export async function calendarFeedByToken(token: string) {
   const feed = await database.prepare('SELECT user_id AS userId FROM calendar_feeds WHERE token = ? AND revoked_at IS NULL').bind(token).first<{ userId: string }>();
   if (!feed) return null;
   await database.prepare('UPDATE calendar_feeds SET last_accessed_at = ? WHERE token = ?').bind(new Date().toISOString(), token).run();
-  return syncUserCourses(feed.userId);
+  // Serve saved deadlines. An unauthenticated poll must not trigger a full source
+  // scrape; the scheduled background sync and in-app syncs keep this data fresh.
+  return loadDashboard(feed.userId);
 }
 
 export async function updateAssignmentStatus(userId: string, id: string, status: string) {

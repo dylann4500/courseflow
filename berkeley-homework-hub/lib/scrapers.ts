@@ -1,3 +1,7 @@
+import { fetchPublicPage, type Resolver } from './safe-fetch.ts';
+
+const MAX_SOURCE_BYTES = 5_000_000;
+
 export type ScrapedAssignment = {
   title: string;
   kind: string;
@@ -54,21 +58,14 @@ function isValidDateParts(year: number, month: number, day: number, hour = 0, mi
   return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-export async function scrapeCoursePage(sourceType: string, sourceUrl: string): Promise<ScrapedAssignment[]> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(sourceUrl, {
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: { 'user-agent': 'Courseflow/1.1 (+Fall 2026 assignment sync)' },
-    });
-    if (!response.ok) throw new Error(`Source returned ${response.status}`);
-    const html = await response.text();
-    return parseCoursePage(sourceType, html, sourceUrl);
-  } finally {
-    clearTimeout(timeout);
-  }
+// Custom course URLs are user-supplied, so sync uses the same private-network,
+// redirect, and size guards as course discovery.
+export async function scrapeCoursePage(sourceType: string, sourceUrl: string, fetcher: typeof fetch = fetch, resolver?: Resolver): Promise<ScrapedAssignment[]> {
+  const page = await fetchPublicPage(sourceUrl, {
+    fetcher, resolver, maxBytes: MAX_SOURCE_BYTES, timeoutMs: 8000,
+    userAgent: 'Courseflow/1.1 (+Fall 2026 assignment sync)',
+  });
+  return parseCoursePage(sourceType, page.html, sourceUrl);
 }
 
 export function parseCoursePage(sourceType: string, html: string, sourceUrl: string): ScrapedAssignment[] {
@@ -80,7 +77,8 @@ export function parseCoursePage(sourceType: string, html: string, sourceUrl: str
     if (['cs70_fa26', 'cs61c_fa26'].includes(sourceType) && /under construction|all (?:content|dates and policies) (?:is|are) tentative/i.test(visible)) {
       throw new SourcePendingError('The course has not finalized its Fall 2026 source.');
     }
-    if (sourceType === 'cs61a') return parseCS61A(html, sourceUrl);
+    // Data C88C publishes the same syllabus-item markup as CS 61A.
+    if (sourceType === 'cs61a' || sourceType === 'c88c_fa26') return parseCS61A(html, sourceUrl);
     if (sourceType === 'math54_fa26') return parseMath54Fall2026(html, sourceUrl);
     if (sourceType === 'cs61b_fa26') return parseCS61BFall2026(html, sourceUrl);
     if (sourceType === 'data8_fa26') return parseData8Fall2026(html, sourceUrl);

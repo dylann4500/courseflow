@@ -23,7 +23,16 @@ const response = await fetch(existingAssistantId
       voice: process.env.TELNYX_VOICE?.trim() || 'Telnyx.KokoroTTS.af_heart',
       voice_speed: 1,
     },
-    telephony_settings: { time_limit_secs: 600 },
+    // Lets the assistant end the call itself instead of waiting for the student or a timeout.
+    tools: [{ type: 'hangup', hangup: { description: 'End the call after the recap and goodbye, when the student asks to stop, or when the conversation is finished.' } }],
+    // Cost guardrails: a call ends after 5 minutes, after 30 seconds of silence,
+    // or as soon as voicemail answers. The privacy policy promises no recordings.
+    telephony_settings: {
+      time_limit_secs: 300,
+      user_idle_timeout_secs: 30,
+      voicemail_detection: { on_voicemail_detected: { action: 'stop_assistant' } },
+      recording_settings: { enabled: false },
+    },
     dynamic_variables: {
       student_name: 'there',
       assignments_json: '[]',

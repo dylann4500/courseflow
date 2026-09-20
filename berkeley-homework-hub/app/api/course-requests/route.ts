@@ -6,6 +6,7 @@ import { discoverCourseSource, type CourseDiscoveryInput } from '../../../lib/co
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
+const MAX_REQUESTS_PER_HOUR = 10;
 
 function clean(value: unknown, length: number) {
   return typeof value === 'string' ? value.trim().slice(0, length) : '';
@@ -27,10 +28,14 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     await ensureSchema();
-    await database().prepare(`INSERT INTO course_requests
+    // Each search fans out to a search engine and several course pages; cap it per account.
+    const saved = await database().prepare(`INSERT INTO course_requests
       (id,user_id,code,name,instructor,section,website,status,message,evidence_urls,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id, user.userId, input.code, input.name, input.instructor, input.section,
-      input.website || null, 'searching', 'Searching public course sources.', '[]', now, now).run();
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM course_requests WHERE user_id = ? AND created_at > ?) < ?
+      RETURNING id`).bind(id, user.userId, input.code, input.name, input.instructor, input.section,
+      input.website || null, 'searching', 'Searching public course sources.', '[]', now, now,
+      user.userId, new Date(Date.now() - 60 * 60 * 1000).toISOString(), MAX_REQUESTS_PER_HOUR).first();
+    if (!saved) return NextResponse.json({ error: 'You have searched for several classes in the last hour. Try again later.' }, { status: 429 });
 
     let result;
     try { result = await discoverCourseSource(input); }

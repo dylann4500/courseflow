@@ -38,8 +38,11 @@ export function createOnboardingStore(db: DB) {
       await db.prepare("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS voice_reminder_time TEXT NOT NULL DEFAULT '20:30'").run();
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS phone_verified_at TIMESTAMPTZ').run();
       await db.prepare('ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS reminder_announcement_dismissed_at TIMESTAMPTZ').run();
+      // One-time grandfathering of beta numbers enabled before SMS verification
+      // shipped (2026-09-18 23:39 PT). Rows changed since then must verify by SMS.
       await db.prepare(`UPDATE user_profiles SET phone_verified_at=NOW() WHERE phone_verified_at IS NULL
-        AND voice_reminder_enabled=TRUE AND phone_number_e164 IS NOT NULL AND phone_number_e164<>''`).run();
+        AND voice_reminder_enabled=TRUE AND phone_number_e164 IS NOT NULL AND phone_number_e164<>''
+        AND updated_at < '2026-09-19T06:40:00Z'`).run();
     }).then(() => undefined).catch(error => { schemas.delete(db); throw error; }));
     await schemas.get(db);
   }
@@ -65,9 +68,11 @@ export function createOnboardingStore(db: DB) {
   async function save(userId: string, input: unknown) {
     const value = validateOnboardingUpdate(input);
     await ensure();
+    // Setup includes the reminder choices, so finishing it retires the "new reminders" dashboard notice.
     const row = await db.prepare(`UPDATE user_profiles SET name=?,onboarding_step=?,
-      onboarding_completed_at=CASE WHEN ? THEN COALESCE(onboarding_completed_at,NOW()) ELSE onboarding_completed_at END,updated_at=NOW()
-      WHERE user_id=? RETURNING name,onboarding_step AS step,onboarding_completed_at AS completedAt`).bind(value.name, value.step, value.complete, userId).first<OnboardingProfile>();
+      onboarding_completed_at=CASE WHEN ? THEN COALESCE(onboarding_completed_at,NOW()) ELSE onboarding_completed_at END,
+      reminder_announcement_dismissed_at=CASE WHEN ? THEN COALESCE(reminder_announcement_dismissed_at,NOW()) ELSE reminder_announcement_dismissed_at END,updated_at=NOW()
+      WHERE user_id=? RETURNING name,onboarding_step AS step,onboarding_completed_at AS completedAt`).bind(value.name, value.step, value.complete, value.complete, userId).first<OnboardingProfile>();
     if (!row) throw new Error('Sign in again to start setup.');
     return row;
   }
